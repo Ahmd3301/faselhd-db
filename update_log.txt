@@ -9894,3 +9894,26 @@ Total new (topcinma): 20 items across 2 sections
 Duration (topcinma): 37s
 GRAND TOTAL: 20 new items | Faselhd 0 (35s) + TopCinma 20 (37s)
 
+Run: 2026-12-10T03:30:57Z [faselhd]
+[fd-movies      ] +0  -> skipped
+[fd-series      ] +0  -> skipped
+[fd-anime       ] +0  -> skipped
+[fd-asian-series] +0  -> skipped
+[fd-asian-movies] +0  -> skipped
+[fd-hindi       ] +0  -> skipped
+[fd-anime-movies] +0  -> skipped
+[fd-tvshows     ] +0  -> skipped
+Total new (faselhd): 0 items across 0 sections
+Duration (faselhd): 36s
+
+Run: 2026-12-10T03:31:35Z [topcinma]
+[tc-movies-foreign ] +5 -> new total
+[tc-movies-asian   ] +0  -> skipped
+[tc-anime-movies   ] +5 -> new total
+[tc-series-foreign ] +0  -> skipped
+[tc-series-anime   ] +0  -> skipped
+[tc-series-asian   ] +0  -> skipped
+Total new (topcinma): 10 items across 2 sections
+Duration (topcinma): 38s
+GRAND TOTAL: 10 new items | Faselhd 0 (36s) + TopCinma 10 (38s)
+
