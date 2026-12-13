@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Show exactly what each run would send, without sending anything.
 
-    python scripts/report_harness.py            # all cases
+    python scripts/report_harness.py            # all cases, plain text
+    python scripts/report_harness.py --rich     # the rich variant instead
     python scripts/report_harness.py failure    # one case
 
 Cases marked "real" feed the actual update_log.txt tail captured from the
@@ -32,8 +33,8 @@ def info(run_time, skipped=(), updated=(), total_new=0, duration="", failed=None
 
 
 def real_run(name):
-    """Parse a captured log tail exactly as the job does (.txt because
-    the repo ignores *.log)."""
+    """Parse a captured log tail exactly as the job does (.txt because the
+    repo ignores *.log)."""
     tn.LOG_PATH = os.path.join(FIXTURES, name)
     blocks = tn.parse_blocks()
     return {src["tag"]: blocks.get(src["tag"]) for src in tn.SOURCES}
@@ -57,8 +58,6 @@ TITLES = [
     "The Last of Us",
     "Inside Out 2",
     "مسلسل الشبح",
-    "Deadpool and Wolverine",
-    "Oppenheimer",
 ]
 
 NEW_RUN = dict(QUIET)
@@ -101,9 +100,26 @@ DIGEST_CLEAN = {"day": {"date": "2026-12-14", "runs": 48, "failed_runs": 0,
                         "longest_streak": {"site": None, "count": 0}}}
 
 
-def show(name, payload, note=""):
+def show_text(name, text, note=""):
     print("=" * 78)
     print(f"CASE {name}{('  ' + note) if note else ''}")
+    if text is None:
+        print("RESULT: no message sent")
+        print()
+        return
+    problems = tn.text_problems(text)
+    print(f"RESULT: message sent ({len(text)} characters, "
+          f"{'clean' if not problems else problems})")
+    print("--- as it appears ---")
+    print(tn.as_plain(text))
+    for url in tn.ANCHOR_RE.findall(text):
+        print(f"(link target: {url[0]})")
+    print()
+
+
+def show_rich(name, payload, note=""):
+    print("=" * 78)
+    print(f"CASE {name}{('  ' + note) if note else ''}  [rich variant]")
     if payload is None:
         print("RESULT: no message sent")
         print()
@@ -111,37 +127,43 @@ def show(name, payload, note=""):
     counters = tn.validate_rich_message(payload)
     print(f"RESULT: message sent ({counters['blocks']} blocks, "
           f"{counters['chars']} chars)")
-    print("-" * 78)
     print(tn.render_rich_preview(payload))
-    print("-" * 78)
-    glyphs = tn.glyph_violations(payload)
-    print(f"glyph check: {'clean' if not glyphs else glyphs}")
     print()
 
 
-def run(only=None):
-    cases = []
-
-    cases.append(("real-3891-quiet", None, real_run("run-3891.txt"), "real log, #3891"))
-    cases.append(("real-3892-quiet", None, real_run("run-3892.txt"), "real log, #3892"))
-    cases.append(("new", "new", NEW_RUN, "12 new items, 14 titles"))
-    cases.append(("failure", "failure", FAILURE_RUN, "TopCinma failed, 2nd in a row"))
-    cases.append(("mixed", "table", MIXED_RUN, "2 failed + 10 new"))
-
-    for name, shape, infos, note in cases:
+def run(only=None, rich=False):
+    cases = [
+        ("real-3891-quiet", real_run("run-3891.txt"), "real log, report #3891"),
+        ("real-3892-quiet", real_run("run-3892.txt"), "real log, report #3892"),
+        ("new", NEW_RUN, "synthetic: 12 new items"),
+        ("failure", FAILURE_RUN, "synthetic: TopCinma down a 2nd time"),
+        ("mixed", MIXED_RUN, "synthetic: 2 failed, 10 new"),
+    ]
+    streaks = {"topcinma": 2, "ostora": 1}
+    for name, infos, note in cases:
         if only and only not in name:
             continue
-        decided = tn.decide(infos)
+        shape = tn.decide(infos)
         wanted = tn._total_new(infos)
-        payload = tn.build_report(decided, infos, TITLES[:wanted] if wanted else TITLES,
-                                  {"topcinma": 2, "ostora": 1}, RUN_URL)
-        show(name, payload, f"{note} | shape={decided}"
-             + ("" if not shape or shape == decided else f" (expected {shape})"))
+        titles = TITLES[:wanted] if wanted else []
+        if rich:
+            show_rich(name, tn.build_report(shape, infos, titles, streaks, RUN_URL),
+                      f"{note} | shape={shape}")
+        else:
+            show_text(name, tn.build_text_report(shape, infos, titles, streaks, RUN_URL),
+                      f"{note} | shape={shape}")
 
     if not only or "digest" in only:
-        show("digest-busy", tn.build_digest(DIGEST_BUSY, RUN_URL), "34 new, 37 runs, 2 failed")
-        show("digest-clean", tn.build_digest(DIGEST_CLEAN, RUN_URL), "clean day")
+        for name, state, note in (("digest-busy", DIGEST_BUSY, "34 new, 37 runs, 2 failed"),
+                                  ("digest-clean", DIGEST_CLEAN, "a clean day")):
+            if only and only not in name:
+                continue
+            if rich:
+                show_rich(name, tn.build_digest(state, RUN_URL), note)
+            else:
+                show_text(name, tn.build_digest_text(state, RUN_URL), note)
 
 
 if __name__ == "__main__":
-    run(sys.argv[1] if len(sys.argv) > 1 else None)
+    args = sys.argv[1:]
+    run(next((a for a in args if not a.startswith("-")), None), "--rich" in args)

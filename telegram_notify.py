@@ -203,7 +203,7 @@ def send_telegram(message):
 #   and table rows included), 20 table columns, 16 nesting levels.
 # validate_rich_message() below re-checks every one of those before we send.
 
-REPORT_FORMAT = os.environ.get("TELEGRAM_REPORT_FORMAT", "rich").strip().lower()
+REPORT_FORMAT = os.environ.get("TELEGRAM_REPORT_FORMAT", "plain").strip().lower()
 NEXT_REPORT_MINUTES = 30
 
 RICH_TEXT_LIMIT = 32768
@@ -710,6 +710,219 @@ def build_report(shape, infos, titles, streaks, run_url="",
 
 
 # ---------------------------------------------------------------------------
+# Plain-text messages (the default)
+# ---------------------------------------------------------------------------
+# His client does not render rich messages, so the report is sendMessage with
+# parse_mode HTML: bold for the one line that carries the news, plain text for
+# everything else. No table, no emoji, no glyphs, no alignment padding. The
+# rich builders above stay in the file behind --rich / TELEGRAM_REPORT_FORMAT
+# =rich, so the switch back is one flag if his client ever catches up.
+
+TEXT_LIMIT = 4096        # sendMessage's own limit, before the API rejects it
+
+
+def _text_link(url, label="run log"):
+    if not url:
+        return ""
+    return f'<a href="{escape_html(url)}">{label}</a>'
+
+
+def _title_lines(titles, cap=TITLE_CAP):
+    cleaned = [escape_html(t) for t in (strip_glyphs(name) for name in titles) if t]
+    lines = [f"{i}. {name}" for i, name in enumerate(cleaned[:cap], 1)]
+    if len(cleaned) > cap:
+        lines.append(f"+{len(cleaned) - cap} more")
+    return lines
+
+
+def _text_news_lines(infos, titles):
+    """The item list, or the section breakdown when titles are unavailable."""
+    if titles:
+        return _title_lines(titles)
+    lines = []
+    for src in SOURCES:
+        info = infos.get(src["tag"]) or {}
+        if info.get("updated"):
+            parts = ", ".join(f"{sec} +{n}" for sec, n in
+                              sorted(info["updated"], key=lambda x: -x[1]))
+            lines.append(escape_html(f"{src['label']}: {parts}"))
+        elif info.get("total_new"):
+            lines.append(escape_html(f"{src['label']}: {info['total_new']} new "
+                                     f"(sections in the run log)"))
+    return lines or ["Item names in the run log."]
+
+
+def _fit(lines, titles, infos, rebuild):
+    """Keep the message inside sendMessage's 4096 characters."""
+    text = "\n".join(lines)
+    if len(text) <= TEXT_LIMIT:
+        return text
+    while len(text) > TEXT_LIMIT and titles:
+        titles = titles[:-1]
+        text = "\n".join(rebuild(titles))
+    return text[:TEXT_LIMIT]
+
+
+def build_new_text(infos, titles, run_url="", next_minutes=NEXT_REPORT_MINUTES):
+    """New items and no failure: the news is the first line."""
+    total = _total_new(infos)
+
+    def rebuild(ts):
+        lines = [f"<b>{format_clock(_run_time(infos))} - {_plural(total, 'new item')}</b>",
+                 escape_html(_counts_line(infos))]
+        lines += _text_news_lines(infos, ts)
+        link = _text_link(run_url)
+        if link:
+            lines.append(link)
+        return lines
+
+    return _fit(rebuild(titles), titles, infos, rebuild)
+
+
+def build_failure_text(infos, titles, streaks, run_url="",
+                       next_minutes=NEXT_REPORT_MINUTES):
+    """One site failed: the failure leads, new items follow underneath."""
+    failed = _failed_tags(infos)
+    tag = failed[0] if failed else None
+    info = infos.get(tag) or {}
+    total = _total_new(infos)
+
+    def rebuild(ts):
+        lines = [f"<b>{format_clock(_run_time(infos))} - {_label(tag)} failed</b>",
+                 escape_html(f"Reason: {info.get('failed') or 'no reason recorded'}"),
+                 escape_html(_streak_line(int(streaks.get(tag, 1))))]
+        others = _others_line(infos, failed)
+        if others:
+            lines.append(escape_html(others))
+        if total:
+            lines.append(f"<b>{_plural(total, 'new item')}</b>")
+            lines += _text_news_lines(infos, ts)
+        link = _text_link(run_url)
+        if link:
+            lines.append(link)
+        return lines
+
+    return _fit(rebuild(titles), titles, infos, rebuild)
+
+
+def build_mixed_text(infos, titles, streaks, run_url="",
+                     next_minutes=NEXT_REPORT_MINUTES):
+    """Several sites in different states: one line per site, no table."""
+    failed = _failed_tags(infos)
+    clock = format_clock(_run_time(infos))
+    if len(failed) == 1:
+        lead = f"{clock} - {_label(failed[0])} failed"
+    else:
+        lead = f"{clock} - {len(failed)} sites failed"
+    total = _total_new(infos)
+
+    def rebuild(ts):
+        lines = [f"<b>{lead}</b>"]
+        for src in SOURCES:
+            info = infos.get(src["tag"])
+            status = status_key(info)
+            new_count = (info or {}).get("total_new", 0)
+            if status == "failed":
+                reason = (info or {}).get("failed") or "no reason recorded"
+                lines.append(escape_html(f"{src['label']}: FAILED - {reason}"))
+            elif status == "new":
+                lines.append(escape_html(f"{src['label']}: NEW {new_count}"))
+            elif status == "nodata":
+                lines.append(escape_html(f"{src['label']}: no data"))
+            else:
+                lines.append(escape_html(f"{src['label']}: ok"))
+        repeated = [(tag, int(streaks.get(tag, 0))) for tag in failed
+                    if int(streaks.get(tag, 0)) > 1]
+        if repeated:
+            lines.append(escape_html("Streaks: " + ", ".join(
+                f"{_label(tag)} {count} in a row" for tag, count in repeated)))
+        if total:
+            lines.append(f"<b>{_plural(total, 'new item')}</b>")
+            lines += _text_news_lines(infos, ts)
+        link = _text_link(run_url)
+        if link:
+            lines.append(link)
+        return lines
+
+    return _fit(rebuild(titles), titles, infos, rebuild)
+
+
+def build_digest_text(state, run_url=""):
+    """One message for the day: totals, per-site, runs, failures, streak."""
+    day = (state or {}).get("day") or {}
+    date_label = format_day(day.get("date", ""))
+    runs = int(day.get("runs") or 0)
+    failed_runs = int(day.get("failed_runs") or 0)
+    total = int(day.get("new_total") or 0)
+    streak = day.get("longest_streak") or {"site": None, "count": 0}
+
+    lines = [f"<b>Daily Digest - {date_label}</b>"]
+    if not runs:
+        lines.append("No runs recorded for this day.")
+        return "\n".join(lines)
+    if not total and not failed_runs:
+        lines.append(f"Clean day: {_plural(runs, 'run')}, nothing new, no failures.")
+        return "\n".join(lines)
+
+    lines.append(f"<b>{_plural(total, 'new item')} across {_plural(runs, 'run')}</b>")
+    for src in SOURCES:
+        site = day.get("per_site", {}).get(src["tag"], {})
+        new_count = int(site.get("new") or 0)
+        failed = int(site.get("failed") or 0)
+        bits = []
+        if new_count:
+            bits.append(f"{new_count} new")
+        if failed:
+            bits.append(f"{failed} failed")
+        lines.append(escape_html(f"{src['label']}: " + (", ".join(bits) or "nothing new")))
+    tail = f"{_plural(failed_runs, 'run')} failed."
+    if int(streak.get("count") or 0) > 1 and streak.get("site"):
+        tail += (f" Longest failure streak: {streak['count']} "
+                 f"({_label(streak['site'])}).")
+    else:
+        tail += " No failure repeated."
+    lines.append(escape_html(tail))
+    link = _text_link(run_url, "workflow")
+    if link:
+        lines.append(link)
+    return "\n".join(lines)
+
+
+def build_text_report(shape, infos, titles, streaks, run_url="",
+                      next_minutes=NEXT_REPORT_MINUTES):
+    """The plain-text message for a shape (silent returns None)."""
+    if shape == "new":
+        return build_new_text(infos, titles, run_url, next_minutes)
+    if shape == "failure":
+        return build_failure_text(infos, titles, streaks, run_url, next_minutes)
+    if shape in ("table", "mixed"):
+        return build_mixed_text(infos, titles, streaks, run_url, next_minutes)
+    return None
+
+
+def text_problems(text):
+    """Checks the plain message before it is sent: length, glyphs, ASCII chrome."""
+    problems = []
+    if not text or not text.strip():
+        problems.append("message is empty")
+    if len(text) > TEXT_LIMIT:
+        problems.append(f"{len(text)} characters exceeds {TEXT_LIMIT}")
+    glyphs = [ch for ch in text if is_glyph(ch)]
+    if glyphs:
+        problems.append(f"glyph characters present: {glyphs[:5]}")
+    return problems
+
+
+ANCHOR_RE = re.compile(r'<a href="([^"]+)">(.+?)</a>')
+
+
+def as_plain(text):
+    """Strip the HTML tags so the message can be read as it lands on a phone."""
+    text = ANCHOR_RE.sub(lambda m: m.group(2), text)
+    return text.replace("<b>", "").replace("</b>", "")
+
+
+# ---------------------------------------------------------------------------
 # Payload validation against the documented schema
 # ---------------------------------------------------------------------------
 BLOCK_KEYS = {
@@ -999,7 +1212,42 @@ def _run_sites(infos):
             for src in SOURCES}
 
 
-def run_report(dry_run=False, dump_json=False, plain=False):
+def _format_from_args(args):
+    """plain (default) | rich (kept behind a switch) | legacy (the old wall)."""
+    fmt = REPORT_FORMAT if REPORT_FORMAT in ("plain", "rich", "legacy") else "plain"
+    if "--rich" in args:
+        fmt = "rich"
+    if "--legacy" in args:
+        fmt = "legacy"
+    if "--plain" in args:
+        fmt = "plain"
+    return fmt
+
+
+def _send(fmt, shape, infos, titles, streaks, run_num, blocks, run_url):
+    """Build and send for one shape. Returns the Telegram response, or None."""
+    if fmt == "legacy":
+        return send_telegram(build_message(run_num, blocks))
+
+    if fmt == "rich":
+        payload = build_report(shape, infos, titles, streaks, run_url)
+        validate_rich_message(payload)
+        result = send_rich_message(payload)
+        if result and result.get("ok"):
+            return result
+        # A rich failure still owes him the news: send the plain text instead.
+        print("Rich send failed; sending the plain-text message instead")
+        text = build_text_report(shape, infos, titles, streaks, run_url)
+        return send_telegram(text)
+
+    text = build_text_report(shape, infos, titles, streaks, run_url)
+    problems = text_problems(text)
+    if problems:
+        raise ValueError("invalid plain message: " + "; ".join(problems))
+    return send_telegram(text)
+
+
+def run_report(dry_run=False, dump_json=False, fmt="plain"):
     """One scheduled run: decide, build, send (or stay silent), remember."""
     run_num = get_run_number()
     blocks = parse_blocks()
@@ -1024,26 +1272,30 @@ def run_report(dry_run=False, dump_json=False, plain=False):
         print(f"State {'saved' if ok else 'NOT saved'}: {detail}")
         return
 
-    payload = build_report(shape, infos, titles, streaks, run_url)
-    counters = validate_rich_message(payload)
-    print(f"shape: {shape} ({counters['blocks']} blocks, "
-          f"{counters['chars']} chars, state {'found' if found else 'fresh'})")
+    print(f"shape: {shape} | format: {fmt} | state "
+          f"{'found' if found else 'fresh'} | titles: {len(titles)}")
 
     if dry_run:
-        print(render_rich_preview(payload))
-        if dump_json:
-            print(json.dumps({"chat_id": CHAT_ID, "rich_message": payload},
-                             ensure_ascii=False, indent=2))
+        if fmt == "rich":
+            payload = build_report(shape, infos, titles, streaks, run_url)
+            validate_rich_message(payload)
+            print(render_rich_preview(payload))
+            if dump_json:
+                print(json.dumps({"chat_id": CHAT_ID, "rich_message": payload},
+                                 ensure_ascii=False, indent=2))
+        elif fmt == "legacy":
+            print(build_message(run_num, blocks))
+        else:
+            text = build_text_report(shape, infos, titles, streaks, run_url)
+            problems = text_problems(text)
+            if problems:
+                raise ValueError("invalid plain message: " + "; ".join(problems))
+            print(text)
+            print("--- as it appears ---")
+            print(as_plain(text))
         return
 
-    if plain:
-        result = send_telegram(build_message(run_num, blocks))
-    else:
-        result = send_rich_message(payload)
-        if not (result and result.get("ok")):
-            print("Rich send failed; sending the plain-text report instead")
-            result = send_telegram(build_message(run_num, blocks))
-
+    result = _send(fmt, shape, infos, titles, streaks, run_num, blocks, run_url)
     ok, detail = report_state.save_state(state, BASE_DIR)
     print(f"State {'saved' if ok else 'NOT saved'}: {detail}")
     if result and result.get("ok"):
@@ -1052,27 +1304,35 @@ def run_report(dry_run=False, dump_json=False, plain=False):
         print(f"Telegram result: {result}")
 
 
-def run_digest(dry_run=False, dump_json=False, plain=False):
+def run_digest(dry_run=False, dump_json=False, fmt="plain"):
     """The daily digest: one message for the day, from the state file."""
     state, found = report_state.load_state(BASE_DIR)
-    payload = build_digest(state, github_run_url())
-    counters = validate_rich_message(payload)
-    print(f"digest ({counters['blocks']} blocks, {counters['chars']} chars, "
-          f"state {'found' if found else 'fresh'})")
+    print(f"digest | format: {fmt} | state {'found' if found else 'fresh'}")
 
-    if dry_run:
-        print(render_rich_preview(payload))
-        if dump_json:
-            print(json.dumps({"chat_id": CHAT_ID, "rich_message": payload},
-                             ensure_ascii=False, indent=2))
-        return
-
-    if plain:
-        result = send_telegram(render_rich_preview(payload))
-    else:
+    if fmt == "rich":
+        payload = build_digest(state, github_run_url())
+        validate_rich_message(payload)
+        if dry_run:
+            print(render_rich_preview(payload))
+            if dump_json:
+                print(json.dumps({"chat_id": CHAT_ID, "rich_message": payload},
+                                 ensure_ascii=False, indent=2))
+            return
         result = send_rich_message(payload)
         if not (result and result.get("ok")):
-            result = send_telegram(render_rich_preview(payload))
+            print("Rich send failed; sending the plain-text digest instead")
+            result = send_telegram(build_digest_text(state, github_run_url()))
+    else:
+        text = build_digest_text(state, github_run_url())
+        problems = text_problems(text)
+        if problems:
+            raise ValueError("invalid plain digest: " + "; ".join(problems))
+        if dry_run:
+            print(text)
+            print("--- as it appears ---")
+            print(as_plain(text))
+            return
+        result = send_telegram(text)
 
     if result and result.get("ok"):
         print("Telegram digest sent OK")
@@ -1083,16 +1343,18 @@ def run_digest(dry_run=False, dump_json=False, plain=False):
 def main(argv=None):
     """Per-run report by default; --digest for the daily summary.
 
-    --dry-run prints the message and sends nothing; --plain sends the old
-    HTML report instead of the rich one; --json adds the payload to a dry run.
+    Formats: plain text (default), --rich (kept behind a switch for clients
+    that render rich messages), --legacy (the original four-block report).
+    --dry-run prints the message and sends nothing; --json adds the rich
+    payload to a dry run.
     """
     args = list(sys.argv[1:] if argv is None else argv)
+    fmt = _format_from_args(args)
     dry_run = "--dry-run" in args
     dump_json = "--json" in args
-    plain = "--plain" in args or REPORT_FORMAT == "plain"
     if "--digest" in args:
-        return run_digest(dry_run=dry_run, dump_json=dump_json, plain=plain)
-    return run_report(dry_run=dry_run, dump_json=dump_json, plain=plain)
+        return run_digest(dry_run=dry_run, dump_json=dump_json, fmt=fmt)
+    return run_report(dry_run=dry_run, dump_json=dump_json, fmt=fmt)
 
 
 if __name__ == "__main__":

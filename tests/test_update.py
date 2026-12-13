@@ -604,6 +604,118 @@ class TestPhase2(unittest.TestCase):
         self.assertEqual(state["day"]["new_total"], 1)
         self.assertEqual(state["streaks"]["topcinma"], 0)
 
+    # ----------------------------------------------------------------
+    # TEST 21: the plain "new" message, exactly as it will read
+    # ----------------------------------------------------------------
+    def test_21_text_new_shape(self):
+        sys.path.insert(0, BASE_DIR)
+        import telegram_notify as tn
+        infos = self._infos(faselhd={"total_new": 3}, ostora={"total_new": 9})
+        text = tn.build_text_report("new", infos, [f"Title {i}" for i in range(1, 13)],
+                                    {}, "https://example.com/run")
+        self.assertEqual(tn.text_problems(text), [])
+        lines = text.split("\n")
+        self.assertEqual(lines[0], "<b>13:31 UTC - 12 new items</b>")
+        self.assertEqual(lines[1], "FaselHD 3 - Ostora 9")
+        self.assertEqual(lines[2], "1. Title 1")
+        self.assertEqual(lines[2 + tn.TITLE_CAP - 1], f"{tn.TITLE_CAP}. Title {tn.TITLE_CAP}")
+        self.assertEqual(lines[2 + tn.TITLE_CAP], f"+{12 - tn.TITLE_CAP} more")
+        self.assertEqual(lines[-1], '<a href="https://example.com/run">run log</a>')
+        self.assertNotIn("|", text)
+
+    # ----------------------------------------------------------------
+    # TEST 22: the plain failure message leads with the failure
+    # ----------------------------------------------------------------
+    def test_22_text_failure_shape(self):
+        sys.path.insert(0, BASE_DIR)
+        import telegram_notify as tn
+        infos = self._infos(topcinma={"failed": "HTTP 522 from topcinma.com"},
+                            faselhd={"total_new": 2})
+        text = tn.build_text_report("failure", infos, ["A", "B"],
+                                    {"topcinma": 2}, "")
+        lines = text.split("\n")
+        self.assertEqual(lines[0], "<b>13:31 UTC - TopCinma failed</b>")
+        self.assertEqual(lines[1], "Reason: HTTP 522 from topcinma.com")
+        self.assertEqual(lines[2], "2nd failure in a row.")
+        self.assertEqual(lines[3], "Others: FaselHD new items, Ostora ok, Krmzy ok")
+        self.assertEqual(lines[4], "<b>2 new items</b>")
+        self.assertEqual(lines[5], "1. A")
+        self.assertEqual(tn.text_problems(text), [])
+
+    # ----------------------------------------------------------------
+    # TEST 23: the plain mixed message is one line per site, no table
+    # ----------------------------------------------------------------
+    def test_23_text_mixed_shape(self):
+        sys.path.insert(0, BASE_DIR)
+        import telegram_notify as tn
+        infos = self._infos(topcinma={"failed": "HTTP 522"},
+                            ostora={"failed": "timeout after 30s"},
+                            faselhd={"total_new": 4}, krmzy={"total_new": 6})
+        text = tn.build_text_report("table", infos, ["A"], {"topcinma": 2}, "")
+        lines = text.split("\n")
+        self.assertEqual(lines[0], "<b>13:31 UTC - 2 sites failed</b>")
+        self.assertEqual(lines[1], "FaselHD: NEW 4")
+        self.assertEqual(lines[2], "TopCinma: FAILED - HTTP 522")
+        self.assertEqual(lines[3], "Ostora: FAILED - timeout after 30s")
+        self.assertEqual(lines[4], "Krmzy: NEW 6")
+        self.assertEqual(lines[5], "Streaks: TopCinma 2 in a row")
+        self.assertNotIn("|", text)
+        self.assertEqual(tn.text_problems(text), [])
+
+    # ----------------------------------------------------------------
+    # TEST 24: the plain digest, busy and clean
+    # ----------------------------------------------------------------
+    def test_24_text_digest(self):
+        sys.path.insert(0, BASE_DIR)
+        import telegram_notify as tn
+        busy = {"day": {"date": "2026-12-13", "runs": 37, "failed_runs": 2,
+                        "new_total": 34,
+                        "per_site": {"faselhd": {"new": 7, "failed": 0},
+                                     "topcinma": {"new": 21, "failed": 2},
+                                     "ostora": {"new": 6, "failed": 0},
+                                     "krmzy": {"new": 0, "failed": 0}},
+                        "longest_streak": {"site": "topcinma", "count": 2}}}
+        text = tn.build_digest_text(busy, "https://example.com/run")
+        lines = text.split("\n")
+        self.assertEqual(lines[0], "<b>Daily Digest - Sun, 13 Dec 2026</b>")
+        self.assertEqual(lines[1], "<b>34 new items across 37 runs</b>")
+        self.assertEqual(lines[2], "FaselHD: 7 new")
+        self.assertEqual(lines[3], "TopCinma: 21 new, 2 failed")
+        self.assertEqual(lines[5], "Krmzy: nothing new")
+        self.assertEqual(lines[6], "2 runs failed. Longest failure streak: 2 (TopCinma).")
+        self.assertEqual(tn.text_problems(text), [])
+
+        clean = {"day": {"date": "2026-12-14", "runs": 48, "failed_runs": 0,
+                         "new_total": 0, "per_site": {},
+                         "longest_streak": {"site": None, "count": 0}}}
+        clean_text = tn.build_digest_text(clean)
+        self.assertEqual(len(clean_text.split("\n")), 2)
+        self.assertIn("Clean day: 48 runs, nothing new, no failures.", clean_text)
+
+    # ----------------------------------------------------------------
+    # TEST 25: plain-text rules: no glyphs, ASCII chrome, escaped, bounded
+    # ----------------------------------------------------------------
+    def test_25_text_rules(self):
+        sys.path.insert(0, BASE_DIR)
+        import telegram_notify as tn
+        infos = self._infos(faselhd={"total_new": 3})
+        # glyphs stripped, Arabic kept
+        text = tn.build_text_report("new", infos, ["انمي Magical★Explorer"], {}, "")
+        self.assertNotIn("\u2605", text)
+        self.assertIn("انمي Magical Explorer", text)
+        self.assertEqual(tn.text_problems(text), [])
+        # HTML is escaped in scraped titles
+        text = tn.build_text_report("new", infos, ["Tom & Jerry <3"], {}, "")
+        self.assertIn("Tom &amp; Jerry &lt;3", text)
+        # every line the report writes itself is ASCII, titles aside
+        chrome = [ln for ln in text.split("\n") if not re.match(r"^\d+\. ", ln)]
+        self.assertEqual([ln for ln in chrome if not ln.isascii()], [])
+        # a very long title list still fits sendMessage's limit
+        long_titles = ["X" * 300] * 40
+        text = tn.build_text_report("new", infos, long_titles, {}, "")
+        self.assertLessEqual(len(text), tn.TEXT_LIMIT)
+        self.assertEqual(tn.text_problems(text), [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
