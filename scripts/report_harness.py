@@ -45,20 +45,6 @@ QUIET = {"faselhd": info("2026-12-13T13:01:05Z", skipped=["fd-movies", "fd-serie
          "ostora": info("2026-12-13T13:02:18Z", skipped=["os-ar-series", "os-rn-series", "os-arall-movies", "os-ar26-movies", "os-ar25-movies", "os-ar24-movies", "os-ar23-movies", "os-ar22-movies", "os-ar21-movies", "os-ar20-movies"], duration="29s"),
          "krmzy": info("2026-12-13T13:02:22Z", skipped=["kr-series"], duration="4s")}
 
-TITLES = [
-    "مسلسل The Trials of Karen Read",
-    "The Gorge",
-    "انمي Magical★Explorer",
-    "سكرة الحب",
-    "Silo الموسم الثاني",
-    "Tinker Bell and the Legend of the NeverBeast 2014",
-    "مسلسل هذا البحر سوف يفيض",
-    "Dune Part Two",
-    "فيلم The Fall Guy مترجم",
-    "The Last of Us",
-    "Inside Out 2",
-    "مسلسل الشبح",
-]
 
 NEW_RUN = dict(QUIET)
 NEW_RUN["faselhd"] = info("2026-12-13T14:01:05Z", updated=[("fd-movies", 3)],
@@ -144,13 +130,11 @@ def run(only=None, rich=False):
         if only and only not in name:
             continue
         shape = tn.decide(infos)
-        wanted = tn._total_new(infos)
-        titles = TITLES[:wanted] if wanted else []
         if rich:
-            show_rich(name, tn.build_report(shape, infos, titles, streaks, RUN_URL),
+            show_rich(name, tn.build_report(shape, infos, streaks, RUN_URL),
                       f"{note} | shape={shape}")
         else:
-            show_text(name, tn.build_text_report(shape, infos, titles, streaks, RUN_URL),
+            show_text(name, tn.build_text_report(shape, infos, streaks, RUN_URL),
                       f"{note} | shape={shape}")
 
     if not only or "digest" in only:

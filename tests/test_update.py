@@ -157,18 +157,6 @@ class MockOutputManager:
             _restore(self.section)
 
 
-def titles_on(module):
-    """Turn SHOW_TITLES on for one test: the report ships English-only."""
-    class _Ctx:
-        def __enter__(self):
-            self.old = module.SHOW_TITLES
-            module.SHOW_TITLES = True
-
-        def __exit__(self, *args):
-            module.SHOW_TITLES = self.old
-    return _Ctx()
-
-
 class TestPhase2(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -430,66 +418,63 @@ class TestPhase2(unittest.TestCase):
         sys.path.insert(0, BASE_DIR)
         import telegram_notify as tn
 
+        # one shape for every message; the only other outcome is silence
         self.assertEqual(tn.decide(self._infos()), "silent")
-        self.assertEqual(tn.decide(self._infos(faselhd={"total_new": 3})), "new")
+        self.assertEqual(tn.decide(self._infos(faselhd={"total_new": 3})), "table")
         self.assertEqual(
-            tn.decide(self._infos(topcinma={"failed": "HTTP 522"})), "failure")
-        # one failure plus new items elsewhere still leads with the failure
+            tn.decide(self._infos(topcinma={"failed": "HTTP 522"})), "table")
         self.assertEqual(
             tn.decide(self._infos(topcinma={"failed": "HTTP 522"},
-                                  faselhd={"total_new": 2})), "failure")
-        # two failures, or a failure next to new items on two sites: table
+                                  faselhd={"total_new": 2})), "table")
         self.assertEqual(
             tn.decide(self._infos(topcinma={"failed": "HTTP 522"},
                                   ostora={"failed": "timeout"})), "table")
-        self.assertEqual(
-            tn.decide(self._infos(topcinma={"failed": "HTTP 522"},
-                                  faselhd={"total_new": 2},
-                                  ostora={"total_new": 5})), "table")
 
     # ----------------------------------------------------------------
-    # TEST 15: the "new" message is a headline, counts and titles
+    # TEST 15: the one message, in his final order
     # ----------------------------------------------------------------
-    def test_15_notify_new_shape(self):
+    def test_15_notify_the_one_message(self):
         sys.path.insert(0, BASE_DIR)
         import telegram_notify as tn
-        infos = self._infos(faselhd={"total_new": 3}, ostora={"total_new": 9})
-        titles = [f"Title {i}" for i in range(1, 15)]
-        with titles_on(tn):
-            payload = tn.build_report("new", infos, titles, {}, "https://example.com/run")
+        infos = self._infos(faselhd={"total_new": 3, "updated": [("fd-movies", 3)]},
+                            ostora={"total_new": 9, "updated": [("os-ar-series", 9)]})
+        payload = tn.build_report("table", infos, {}, "https://example.com/run")
         tn.validate_rich_message(payload)
-
-        blocks = payload["blocks"]
-        self.assertEqual(tn.plain_text(blocks[0]["text"]), "13:31 UTC - 12 new items")
-        self.assertEqual(tn.plain_text(blocks[1]["text"]), "FaselHD 3 - Ostora 9")
-        numbered = [tn.plain_text(b["text"]) for b in blocks
-                    if re.match(r"^\d+\. ", tn.plain_text(b["text"]))]
-        self.assertEqual(len(numbered), tn.TITLE_CAP)
-        self.assertTrue(numbered[0].startswith("1. Title 1"))
-        self.assertIn(f"+{14 - tn.TITLE_CAP} more", tn.plain_text(blocks[-2]["text"]))
-        self.assertEqual(blocks[-1]["type"], "footer")
-        self.assertIn("run log", json.dumps(blocks[-1], ensure_ascii=False))
+        kinds = [b["type"] for b in payload["blocks"]]
+        # lead, table, one line per site that moved, footer
+        self.assertEqual(kinds, ["paragraph", "table", "paragraph", "paragraph", "footer"])
+        self.assertEqual(tn.plain_text(payload["blocks"][0]["text"]),
+                         "13:31 UTC - 12 new items")
+        self.assertEqual(tn.plain_text(payload["blocks"][2]["text"]), "FaselHD: fd-movies +3")
+        self.assertEqual(tn.plain_text(payload["blocks"][3]["text"]), "Ostora: os-ar-series +9")
+        self.assertIn("run log", json.dumps(payload["blocks"][-1], ensure_ascii=False))
 
     # ----------------------------------------------------------------
-    # TEST 16: the failure message leads with the failure and its streak
+    # TEST 16: the same table when a site fails, reasons under the table
     # ----------------------------------------------------------------
-    def test_16_notify_failure_shape(self):
+    def test_16_notify_failure_uses_the_same_table(self):
         sys.path.insert(0, BASE_DIR)
         import telegram_notify as tn
         infos = self._infos(topcinma={"failed": "HTTP 522 from topcinma.com"},
-                            faselhd={"total_new": 2})
-        payload = tn.build_report("failure", infos, ["A", "B"],
-                                  {"topcinma": 2}, "")
+                            faselhd={"total_new": 2, "updated": [("fd-series", 2)]})
+        payload = tn.build_report("table", infos, {"topcinma": 2}, "")
         tn.validate_rich_message(payload)
-        text = tn.render_rich_preview(payload)
-        self.assertIn("13:31 UTC - TopCinma failed", text)
-        self.assertIn("Reason: HTTP 522 from topcinma.com", text)
-        self.assertIn("2nd failure in a row", text)
-        self.assertIn("2 new items", text)
-        self.assertLess(text.index("failed"), text.index("2 new items"))
-        # a first failure reads differently from a streak
-        first = tn.build_report("failure", infos, ["A", "B"], {"topcinma": 1}, "")
-        self.assertIn("First failure", tn.render_rich_preview(first))
+        kinds = [b["type"] for b in payload["blocks"]]
+        self.assertEqual(kinds[1], "table")
+        self.assertEqual(tn.plain_text(payload["blocks"][0]["text"]),
+                         "13:31 UTC - TopCinma failed")
+        texts = [tn.plain_text(b.get("text", "")) for b in payload["blocks"]
+                 if b["type"] == "paragraph"]
+        self.assertIn("FaselHD: fd-series +2", texts)
+        self.assertIn("TopCinma: HTTP 522 from topcinma.com (2nd in a row)", texts)
+        # the moved line comes before the reason
+        self.assertLess(texts.index("FaselHD: fd-series +2"),
+                        texts.index("TopCinma: HTTP 522 from topcinma.com (2nd in a row)"))
+        # a first failure carries no streak suffix
+        first = tn.build_report("table", infos, {"topcinma": 1}, "")
+        self.assertIn("TopCinma: HTTP 522 from topcinma.com",
+                      [tn.plain_text(b.get("text", "")) for b in first["blocks"]
+                       if b["type"] == "paragraph"])
 
     # ----------------------------------------------------------------
     # TEST 17: the mixed message uses the table, no time column, no glyphs
@@ -500,7 +485,7 @@ class TestPhase2(unittest.TestCase):
         infos = self._infos(topcinma={"failed": "HTTP 522"},
                             ostora={"failed": "timeout after 30s"},
                             faselhd={"total_new": 4}, krmzy={"total_new": 6})
-        payload = tn.build_report("table", infos, ["A", "B"], {"topcinma": 2}, "")
+        payload = tn.build_report("table", infos, {"topcinma": 2}, "")
         tn.validate_rich_message(payload)
         table = next(b for b in payload["blocks"] if b["type"] == "table")
         self.assertEqual(len(table["cells"][0]), len(tn.TABLE_COLUMNS))
@@ -548,20 +533,17 @@ class TestPhase2(unittest.TestCase):
         sys.path.insert(0, BASE_DIR)
         import telegram_notify as tn
         infos = self._infos(faselhd={"total_new": 3}, ostora={"total_new": 9})
-        payload = tn.build_report("new", infos, ["Plain title"] * 3, {}, "")
+        payload = tn.build_report("table", infos, {}, "")
         self.assertEqual(tn.non_ascii_strings(payload), [])
         self.assertEqual(tn.glyph_violations(payload), [])
 
-        with titles_on(tn):
-            # a real title with a glyph and Arabic text: glyph stripped, words kept
-            payload = tn.build_report("new", infos, ["انمي Magical★Explorer"], {}, "")
-            self.assertEqual(tn.glyph_violations(payload), [])
-            self.assertIn("Magical", tn.render_rich_preview(payload))
-            self.assertNotIn("\u2605", tn.render_rich_preview(payload))
-            # every string the report writes itself stays ASCII even then
-            chrome = [s for s in tn.iter_strings(payload)
-                      if not re.match(r"^\d+\. ", s)]
-            self.assertEqual([s for s in chrome if not s.isascii()], [])
+        # the only scraped text left in the message is a failure reason
+        dirty = self._infos(topcinma={"failed": "timeout after 30s 🔴"},
+                            faselhd={"total_new": 2})
+        payload = tn.build_report("table", dirty, {}, "")
+        self.assertEqual(tn.glyph_violations(payload), [])
+        self.assertEqual(tn.non_ascii_strings(payload), [])
+        self.assertIn("timeout after 30s ?", tn.render_rich_preview(payload))
 
     # ----------------------------------------------------------------
     # TEST 19: digest shapes, busy and clean
@@ -643,44 +625,34 @@ class TestPhase2(unittest.TestCase):
         self.assertEqual(state["streaks"]["topcinma"], 0)
 
     # ----------------------------------------------------------------
-    # TEST 21: the plain "new" message, exactly as it will read
+    # TEST 21: the plain rendering of the same message
     # ----------------------------------------------------------------
-    def test_21_text_new_shape(self):
+    def test_21_text_message(self):
         sys.path.insert(0, BASE_DIR)
         import telegram_notify as tn
-        infos = self._infos(faselhd={"total_new": 3}, ostora={"total_new": 9})
-        with titles_on(tn):
-            text = tn.build_text_report("new", infos,
-                                        [f"Title {i}" for i in range(1, 13)],
-                                        {}, "https://example.com/run")
+        infos = self._infos(faselhd={"total_new": 3, "updated": [("fd-movies", 3)]},
+                            ostora={"total_new": 9, "updated": [("os-ar-series", 9)]})
+        text = tn.build_text_report("table", infos, {}, "https://example.com/run")
         self.assertEqual(tn.text_problems(text), [])
         lines = text.split("\n")
         self.assertEqual(lines[0], "<b>13:31 UTC - 12 new items</b>")
-        self.assertEqual(lines[1], "FaselHD 3 - Ostora 9")
-        self.assertEqual(lines[2], "1. Title 1")
-        self.assertEqual(lines[2 + tn.TITLE_CAP - 1], f"{tn.TITLE_CAP}. Title {tn.TITLE_CAP}")
-        self.assertEqual(lines[2 + tn.TITLE_CAP], f"+{12 - tn.TITLE_CAP} more")
-        self.assertEqual(lines[-1], '<a href="https://example.com/run">run log</a>')
+        self.assertIn("FaselHD: NEW 3", lines)
+        self.assertIn("Ostora: NEW 9", lines)
+        self.assertIn("FaselHD: fd-movies +3", lines)
+        self.assertIn("Ostora: os-ar-series +9", lines)
         self.assertNotIn("|", text)
 
     # ----------------------------------------------------------------
-    # TEST 22: the plain failure message leads with the failure
+    # TEST 22: the plain rendering of a failure
     # ----------------------------------------------------------------
-    def test_22_text_failure_shape(self):
+    def test_22_text_failure(self):
         sys.path.insert(0, BASE_DIR)
         import telegram_notify as tn
         infos = self._infos(topcinma={"failed": "HTTP 522 from topcinma.com"},
-                            faselhd={"total_new": 2})
-        with titles_on(tn):
-            text = tn.build_text_report("failure", infos, ["A", "B"],
-                                        {"topcinma": 2}, "")
-        lines = text.split("\n")
-        self.assertEqual(lines[0], "<b>13:31 UTC - TopCinma failed</b>")
-        self.assertEqual(lines[1], "Reason: HTTP 522 from topcinma.com")
-        self.assertEqual(lines[2], "2nd failure in a row.")
-        self.assertEqual(lines[3], "Others: FaselHD new items, Ostora ok, Krmzy ok")
-        self.assertEqual(lines[4], "<b>2 new items</b>")
-        self.assertEqual(lines[5], "1. A")
+                            faselhd={"total_new": 2, "updated": [("fd-series", 2)]})
+        text = tn.build_text_report("table", infos, {"topcinma": 2}, "")
+        self.assertIn("TopCinma: FAILED - HTTP 522 from topcinma.com", text)
+        self.assertIn("FaselHD: fd-series +2", text)
         self.assertEqual(tn.text_problems(text), [])
 
     # ----------------------------------------------------------------
@@ -692,7 +664,7 @@ class TestPhase2(unittest.TestCase):
         infos = self._infos(topcinma={"failed": "HTTP 522"},
                             ostora={"failed": "timeout after 30s"},
                             faselhd={"total_new": 4}, krmzy={"total_new": 6})
-        text = tn.build_text_report("table", infos, ["A"], {"topcinma": 2}, "")
+        text = tn.build_text_report("table", infos, {"topcinma": 2}, "")
         lines = text.split("\n")
         self.assertEqual(lines[0], "<b>13:31 UTC - 2 sites failed</b>")
         self.assertEqual(lines[1], "FaselHD: NEW 4")
@@ -739,28 +711,45 @@ class TestPhase2(unittest.TestCase):
     def test_27_report_is_english_only(self):
         sys.path.insert(0, BASE_DIR)
         import telegram_notify as tn
-        self.assertFalse(tn.SHOW_TITLES)
-        arabic = ["مسلسل The Trials of Karen Read", "سكرة الحب", "انمي Magical★Explorer"]
-        infos = self._infos(faselhd={"total_new": 3}, ostora={"total_new": 9},
+        self.assertFalse(hasattr(tn, "SHOW_TITLES"))
+        infos = self._infos(faselhd={"total_new": 3, "updated": [("fd-movies", 3)]},
+                            ostora={"total_new": 9, "updated": [("os-ar-series", 9)]},
                             topcinma={"failed": "KeyError: 'مسلسل شيء'"})
-        for shape in ("new", "failure", "table"):
-            payload = tn.build_report(shape, infos, arabic, {"topcinma": 2}, "")
-            self.assertEqual(tn.non_ascii_strings(payload), [], shape)
-            self.assertEqual(tn.glyph_violations(payload), [], shape)
-            text = tn.build_text_report(shape, infos, arabic, {"topcinma": 2}, "")
-            self.assertEqual([c for c in text if not c.isascii()], [], shape)
-        # the news list falls back to section slugs and counts
-        text = tn.build_text_report("new", infos, arabic, {}, "")
-        self.assertIn("FaselHD: 3 new", text)
+        payload = tn.build_report("table", infos, {"topcinma": 2}, "")
+        self.assertEqual(tn.non_ascii_strings(payload), [])
+        self.assertEqual(tn.glyph_violations(payload), [])
+        text = tn.build_text_report("table", infos, {"topcinma": 2}, "")
+        self.assertEqual([c for c in text if not c.isascii()], [])
+        # the news is the section slugs and counts, never a scraped title
+        self.assertIn("FaselHD: fd-movies +3", text)
         # a reason that quotes Arabic is scrubbed, not passed through
-        self.assertIn("KeyError: '? ?'", tn.build_text_report(
-            "failure", infos, arabic, {"topcinma": 2}, ""))
+        self.assertIn("KeyError: '? ?'", text)
         # and the digest stays English too
         digest = tn.build_digest({"day": {"date": "2026-12-13", "runs": 37,
                                           "failed_runs": 2, "new_total": 34,
                                           "per_site": {"topcinma": {"new": 21, "failed": 2}},
                                           "longest_streak": {"site": "topcinma", "count": 2}}})
         self.assertEqual(tn.non_ascii_strings(digest), [])
+
+    # ----------------------------------------------------------------
+    # TEST 25: plain-text rules: ASCII, escaped, bounded
+    # ----------------------------------------------------------------
+    def test_25_text_rules(self):
+        sys.path.insert(0, BASE_DIR)
+        import telegram_notify as tn
+        infos = self._infos(faselhd={"total_new": 3},
+                            topcinma={"failed": "Tom & Jerry <3"})
+        text = tn.build_text_report("table", infos, {"topcinma": 2}, "")
+        # HTML is escaped wherever scraped text lands
+        self.assertIn("Tom &amp; Jerry &lt;3", text)
+        # every character the report writes is ASCII
+        self.assertEqual([c for c in text if not c.isascii()], [])
+        self.assertEqual(tn.text_problems(text), [])
+        # the message stays inside sendMessage's limit
+        long_infos = self._infos(topcinma={"failed": "x" * 5000})
+        text = tn.build_text_report("table", long_infos, {}, "")
+        self.assertLessEqual(len(text), tn.TEXT_LIMIT)
+        self.assertEqual(tn.text_problems(text), [])
 
     # ----------------------------------------------------------------
     # TEST 26: the preview shows quotations and flags stray header rows
@@ -786,32 +775,6 @@ class TestPhase2(unittest.TestCase):
             [{"text": "FaselHD"}],
         ]}]}
         self.assertNotIn("<- header row", tn.render_rich_preview(clean))
-
-    # ----------------------------------------------------------------
-    # TEST 25: plain-text rules: no glyphs, ASCII chrome, escaped, bounded
-    # ----------------------------------------------------------------
-    def test_25_text_rules(self):
-        sys.path.insert(0, BASE_DIR)
-        import telegram_notify as tn
-        infos = self._infos(faselhd={"total_new": 3})
-        with titles_on(tn):
-            # glyphs stripped, Arabic kept
-            text = tn.build_text_report("new", infos, ["انمي Magical★Explorer"], {}, "")
-            self.assertNotIn("\u2605", text)
-            self.assertIn("انمي Magical Explorer", text)
-            self.assertEqual(tn.text_problems(text), [])
-            # HTML is escaped in scraped titles
-            text = tn.build_text_report("new", infos, ["Tom & Jerry <3"], {}, "")
-            self.assertIn("Tom &amp; Jerry &lt;3", text)
-            # every line the report writes itself is ASCII, titles aside
-            chrome = [ln for ln in text.split("\n") if not re.match(r"^\d+\. ", ln)]
-            self.assertEqual([ln for ln in chrome if not ln.isascii()], [])
-            # a very long title list still fits sendMessage's limit
-            long_titles = ["X" * 300] * 40
-            text = tn.build_text_report("new", infos, long_titles, {}, "")
-            self.assertLessEqual(len(text), tn.TEXT_LIMIT)
-            self.assertEqual(tn.text_problems(text), [])
-
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

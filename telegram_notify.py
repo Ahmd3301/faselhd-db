@@ -1,14 +1,13 @@
 """Send the auto-update report (FaselHD + TopCinma + Ostora + Krmzy) to Telegram.
 
 The report is English-only: every string it writes is ASCII, scraped
-Arabic titles are not printed (see SHOW_TITLES), and a failure reason that
-quotes non-ASCII text is scrubbed before it goes out.
+scraped titles are not printed at all (the news is the section slugs and
+counts), and a failure reason that quotes non-ASCII text is scrubbed before it
+goes out.
 
-A run sends nothing unless it has something to say, and the shape follows
-what happened (see "Report shapes" below): a quiet run is silent and only
-records state, a run with new items lists them, a run with one failure leads
-with it, and a run where several sites are in different states gets the
-table. `--digest` sends the one daily summary instead of a per-run message.
+A run sends nothing unless it has something to say. When it does send, the
+message is always the same table: lead line, Site/Status/New, one line per
+site that moved, failure reasons, footer. `--digest` sends the one daily summary instead of a per-run message.
 
 Two renderers share the same parsed blocks:
 
@@ -297,21 +296,9 @@ def plain_text(rich):
 #   silent   nothing new, nothing failed -> no message at all (the point of
 #            the whole change: 48 identical messages a day trained the eye to
 #            skip them)
-#   new      new items, no failure -> time and count, per-site counts, titles
-#   failure  one site failed -> the failure leads, new items follow underneath
-#   table    several sites in different states (two or more failures, or a
-#            failure next to new items on two or more sites)
+#   table    everything else -> the same table, whatever happened
 # The daily digest (--digest) replaces the quiet runs with one message a day.
 
-TITLE_CAP = 10          # a phone shows about a dozen lines before scrolling
-# The report is English-only. Scraped titles are mostly Arabic ("مسلسل The
-# Trials of Karen Read"), so the news list shows the section slugs and counts
-# instead of raw titles. Flip to True to show titles again and accept Arabic
-# in the message.
-SHOW_TITLES = False
-# Columns follow the design he approved: the Time column was dropped ("37s
-# against 44s is not a number you can act on, it belongs in the log") and the
-# skipped slugs are not in the message at all, they live in the run log.
 TABLE_COLUMNS = ("Site", "Status", "New")
 STATUS_WORDS = {"ok": "ok", "new": "new items", "failed": "failed",
                 "nodata": "no data"}
@@ -322,9 +309,6 @@ DIGEST_TIME = "21:00 Cairo (19:00 UTC)"
 GLYPH_RANGES = ((0x1F000, 0x1FAFF), (0x1F1E6, 0x1F1FF), (0x2600, 0x27BF),
                 (0x2B00, 0x2BFF), (0xFE00, 0xFE0F), (0x2190, 0x21FF),
                 (0x2000, 0x206F))
-
-DELTA_ROOT = {"faselhd": "FaselHD", "topcinma": "TopCinma",
-              "ostora": "Ostora", "krmzy": "Krmzy"}
 
 
 def is_glyph(ch):
@@ -404,37 +388,21 @@ def _total_new(infos):
 
 
 def decide(infos):
-    """Which shape this run gets: silent, new, failure or table."""
-    failed = _failed_tags(infos)
-    news = _new_tags(infos)
-    if not failed and not news:
+    """One shape, every time: the table.
+
+    Clean, busy, failed - the message is the same table, so there is nothing
+    to compare and nothing to get used to. The only other outcome is silence:
+    a run with nothing new and nothing failed sends no message at all.
+    """
+    if not _failed_tags(infos) and not _new_tags(infos):
         return "silent"
-    if failed and len(failed) == 1 and len(news) <= 1:
-        return "failure"
-    if failed:
-        return "table"
-    return "new"
+    return "table"
 
 
 def _counts_line(infos):
     """Only the sites that gained something, one line."""
     return " - ".join(f"{_label(tag)} {(infos[tag] or {}).get('total_new', 0)}"
                       for tag in _new_tags(infos))
-
-
-def _title_blocks(titles, cap=TITLE_CAP):
-    """Numbered titles, capped, with the overflow counted.
-
-    Titles are the only scraped text in the message: glyphs are stripped here
-    so a stray emoji in a title cannot break the no-emoji rule.
-    """
-    cleaned = [t for t in (strip_glyphs(name) for name in titles) if t]
-    blocks = [{"type": "paragraph", "text": f"{i}. {name}"}
-              for i, name in enumerate(cleaned[:cap], 1)]
-    if len(cleaned) > cap:
-        blocks.append({"type": "paragraph",
-                       "text": f"+{len(cleaned) - cap} more"})
-    return blocks
 
 
 def _section_blocks(infos):
@@ -452,19 +420,6 @@ def _section_blocks(infos):
                         "text": f"{src['label']}: {info['total_new']} new "
                                 f"(sections in the run log)"})
     return out
-
-
-def _news_blocks(infos, titles):
-    """The item list, or the section breakdown when titles are unavailable.
-
-    With SHOW_TITLES off the report stays English-only: scraped titles are
-    mostly Arabic, so the section slugs and counts stand in for them.
-    """
-    if titles and SHOW_TITLES:
-        return _title_blocks(titles)
-    fallback = _section_blocks(infos)
-    return fallback or [{"type": "paragraph",
-                         "text": "Item names in the run log."}]
 
 
 def ascii_safe(text, limit=160):
@@ -551,72 +506,33 @@ def _table_block(infos):
     return block
 
 
-def build_new_report(infos, titles, run_url="", next_minutes=NEXT_REPORT_MINUTES):
-    """New items and no failure: the news is the first line."""
-    total = _total_new(infos)
-    blocks = [
-        {"type": "paragraph",
-         "text": [_bold(f"{format_clock(_run_time(infos))} - {_plural(total, 'new item')}")]},
-        {"type": "paragraph", "text": _counts_line(infos)},
-    ]
-    blocks.extend(_news_blocks(infos, titles))
-    blocks.append({"type": "footer", "text": _footer(next_minutes, run_url)})
-    return {"blocks": blocks, "skip_entity_detection": True}
-
-
-def build_failure_report(infos, titles, streaks, run_url="",
-                         next_minutes=NEXT_REPORT_MINUTES):
-    """One site failed: the failure leads, new items follow underneath."""
-    failed = _failed_tags(infos)
-    tag = failed[0] if failed else None
-    info = infos.get(tag) or {}
-    total = _total_new(infos)
-    blocks = [
-        {"type": "paragraph",
-         "text": [_bold(f"{format_clock(_run_time(infos))} - {_label(tag)} failed")]},
-        {"type": "paragraph",
-         "text": f"Reason: {ascii_safe(info.get('failed') or 'no reason recorded')}"},
-        {"type": "paragraph", "text": _streak_line(int(streaks.get(tag, 1)))} ,
-    ]
-    others = _others_line(infos, failed)
-    if others:
-        blocks.append({"type": "paragraph", "text": others})
-    if total:
-        blocks.append({"type": "paragraph",
-                       "text": [_bold(_plural(total, 'new item'))]})
-        blocks.extend(_news_blocks(infos, titles))
-    blocks.append({"type": "footer", "text": _footer(next_minutes, run_url)})
-    return {"blocks": blocks, "skip_entity_detection": True}
-
-
-def build_table_report(infos, titles, streaks, run_url="",
+def build_table_report(infos, streaks, run_url="",
                        next_minutes=NEXT_REPORT_MINUTES):
-    """Several sites in different states: the table earns its place."""
+    """The report: one table, every time, in his final order.
+
+    lead line, table, one line per site that moved (section slug and count),
+    failure reasons with the streak if it repeated, footer.
+    """
     failed = _failed_tags(infos)
     clock = format_clock(_run_time(infos))
+    total = _total_new(infos)
     if len(failed) == 1:
         lead = f"{clock} - {_label(failed[0])} failed"
     elif failed:
         lead = f"{clock} - {len(failed)} sites failed"
+    elif total:
+        lead = f"{clock} - {_plural(total, 'new item')}"
     else:
-        lead = f"{clock} - {len(SOURCES)} sites"
-    total = _total_new(infos)
+        lead = f"{clock} - no new items"
 
     blocks = [{"type": "paragraph", "text": [_bold(lead)]}, _table_block(infos)]
+    blocks.extend(_section_blocks(infos))
     for tag in failed:
         reason = ascii_safe((infos.get(tag) or {}).get("failed") or "no reason recorded")
+        streak = int(streaks.get(tag, 0))
+        suffix = f" ({_ordinal(streak)} in a row)" if streak > 1 else ""
         blocks.append({"type": "paragraph",
-                       "text": f"{_label(tag)}: {reason}"})
-    repeated = [(tag, int(streaks.get(tag, 0))) for tag in failed
-                if int(streaks.get(tag, 0)) > 1]
-    if repeated:
-        blocks.append({"type": "paragraph",
-                       "text": "Streaks: " + ", ".join(
-                           f"{_label(tag)} {count} in a row" for tag, count in repeated)})
-    if total:
-        blocks.append({"type": "paragraph",
-                       "text": [_bold(_plural(total, 'new item'))]})
-        blocks.extend(_news_blocks(infos, titles))
+                       "text": f"{_label(tag)}: {reason}{suffix}"})
     blocks.append({"type": "footer", "text": _footer(next_minutes, run_url)})
     return {"blocks": blocks, "skip_entity_detection": True}
 
@@ -674,44 +590,12 @@ def build_digest(state, run_url=""):
     return {"blocks": blocks, "skip_entity_detection": True}
 
 
-def load_new_titles(base_dir=None, cap=None):
-    """Item names from this run's .delta files, in site order.
-
-    The scrapers write one delta per section that gained items; the notify
-    step reads them before anything removes them (see the --keep-delta flag
-    on the supabase_push step).
-    """
-    base_dir = base_dir or BASE_DIR
-    titles = []
-    for src in SOURCES:
-        delta_dir = os.path.join(base_dir, "output", DELTA_ROOT[src["tag"]], ".delta")
-        if not os.path.isdir(delta_dir):
-            continue
-        for name in sorted(os.listdir(delta_dir)):
-            if not name.endswith(".json"):
-                continue
-            try:
-                with open(os.path.join(delta_dir, name), encoding="utf-8") as f:
-                    data = json.load(f)
-            except Exception:
-                continue
-            for item in data.get("items") or []:
-                title = strip_glyphs(item.get("name") or item.get("title") or "")
-                if title:
-                    titles.append(title)
-    return titles[:cap] if cap else titles
-
-
-def build_report(shape, infos, titles, streaks, run_url="",
+def build_report(shape, infos, streaks, run_url="",
                  next_minutes=NEXT_REPORT_MINUTES):
-    """Pick the builder for a shape (silent returns None)."""
-    if shape == "new":
-        return build_new_report(infos, titles, run_url, next_minutes)
-    if shape == "failure":
-        return build_failure_report(infos, titles, streaks, run_url, next_minutes)
-    if shape == "table":
-        return build_table_report(infos, titles, streaks, run_url, next_minutes)
-    return None
+    """Build the message for a shape. Silent returns None."""
+    if shape == "silent":
+        return None
+    return build_table_report(infos, streaks, run_url, next_minutes)
 
 
 # ---------------------------------------------------------------------------
@@ -726,102 +610,53 @@ def build_report(shape, infos, titles, streaks, run_url="",
 TEXT_LIMIT = 4096        # sendMessage's own limit, before the API rejects it
 
 
+def _section_lines(infos):
+    """One line per site that moved: section slug and count."""
+    return [escape_html(f"{src['label']}: {line}")
+            for src in SOURCES
+            for line in _section_text(infos.get(src["tag"]), src["label"])]
+
+
+def _section_text(info, label):
+    if not info:
+        return []
+    if info.get("updated"):
+        parts = ", ".join(f"{sec} +{n}" for sec, n in
+                          sorted(info["updated"], key=lambda x: -x[1]))
+        return [parts]
+    if info.get("total_new"):
+        return [f"{info['total_new']} new (sections in the run log)"]
+    return []
+
+
 def _text_link(url, label="run log"):
     if not url:
         return ""
     return f'<a href="{escape_html(url)}">{label}</a>'
 
 
-def _title_lines(titles, cap=TITLE_CAP):
-    cleaned = [escape_html(t) for t in (strip_glyphs(name) for name in titles) if t]
-    lines = [f"{i}. {name}" for i, name in enumerate(cleaned[:cap], 1)]
-    if len(cleaned) > cap:
-        lines.append(f"+{len(cleaned) - cap} more")
-    return lines
-
-
-def _text_news_lines(infos, titles):
-    """The item list, or the section breakdown when titles are unavailable."""
-    if titles and SHOW_TITLES:
-        return _title_lines(titles)
-    lines = []
-    for src in SOURCES:
-        info = infos.get(src["tag"]) or {}
-        if info.get("updated"):
-            parts = ", ".join(f"{sec} +{n}" for sec, n in
-                              sorted(info["updated"], key=lambda x: -x[1]))
-            lines.append(escape_html(f"{src['label']}: {parts}"))
-        elif info.get("total_new"):
-            lines.append(escape_html(f"{src['label']}: {info['total_new']} new "
-                                     f"(sections in the run log)"))
-    return lines or ["Item names in the run log."]
-
-
-def _fit(lines, titles, infos, rebuild):
+def _fit(lines):
     """Keep the message inside sendMessage's 4096 characters."""
     text = "\n".join(lines)
-    if len(text) <= TEXT_LIMIT:
-        return text
-    while len(text) > TEXT_LIMIT and titles:
-        titles = titles[:-1]
-        text = "\n".join(rebuild(titles))
-    return text[:TEXT_LIMIT]
+    return text if len(text) <= TEXT_LIMIT else text[:TEXT_LIMIT]
 
 
-def build_new_text(infos, titles, run_url="", next_minutes=NEXT_REPORT_MINUTES):
-    """New items and no failure: the news is the first line."""
-    total = _total_new(infos)
-
-    def rebuild(ts):
-        lines = [f"<b>{format_clock(_run_time(infos))} - {_plural(total, 'new item')}</b>",
-                 escape_html(_counts_line(infos))]
-        lines += _text_news_lines(infos, ts)
-        link = _text_link(run_url)
-        if link:
-            lines.append(link)
-        return lines
-
-    return _fit(rebuild(titles), titles, infos, rebuild)
-
-
-def build_failure_text(infos, titles, streaks, run_url="",
-                       next_minutes=NEXT_REPORT_MINUTES):
-    """One site failed: the failure leads, new items follow underneath."""
-    failed = _failed_tags(infos)
-    tag = failed[0] if failed else None
-    info = infos.get(tag) or {}
-    total = _total_new(infos)
-
-    def rebuild(ts):
-        lines = [f"<b>{format_clock(_run_time(infos))} - {_label(tag)} failed</b>",
-                 escape_html(f"Reason: {ascii_safe(info.get('failed') or 'no reason recorded')}"),
-                 escape_html(_streak_line(int(streaks.get(tag, 1))))]
-        others = _others_line(infos, failed)
-        if others:
-            lines.append(escape_html(others))
-        if total:
-            lines.append(f"<b>{_plural(total, 'new item')}</b>")
-            lines += _text_news_lines(infos, ts)
-        link = _text_link(run_url)
-        if link:
-            lines.append(link)
-        return lines
-
-    return _fit(rebuild(titles), titles, infos, rebuild)
-
-
-def build_mixed_text(infos, titles, streaks, run_url="",
+def build_mixed_text(infos, streaks, run_url="",
                      next_minutes=NEXT_REPORT_MINUTES):
     """Several sites in different states: one line per site, no table."""
     failed = _failed_tags(infos)
     clock = format_clock(_run_time(infos))
+    total = _total_new(infos)
     if len(failed) == 1:
         lead = f"{clock} - {_label(failed[0])} failed"
-    else:
+    elif failed:
         lead = f"{clock} - {len(failed)} sites failed"
-    total = _total_new(infos)
+    elif total:
+        lead = f"{clock} - {_plural(total, 'new item')}"
+    else:
+        lead = f"{clock} - no new items"
 
-    def rebuild(ts):
+    def rebuild():
         lines = [f"<b>{lead}</b>"]
         for src in SOURCES:
             info = infos.get(src["tag"])
@@ -843,13 +678,13 @@ def build_mixed_text(infos, titles, streaks, run_url="",
                 f"{_label(tag)} {count} in a row" for tag, count in repeated)))
         if total:
             lines.append(f"<b>{_plural(total, 'new item')}</b>")
-            lines += _text_news_lines(infos, ts)
+            lines += _section_lines(infos)
         link = _text_link(run_url)
         if link:
             lines.append(link)
         return lines
 
-    return _fit(rebuild(titles), titles, infos, rebuild)
+    return _fit(rebuild())
 
 
 def build_digest_text(state, run_url=""):
@@ -893,16 +728,12 @@ def build_digest_text(state, run_url=""):
     return "\n".join(lines)
 
 
-def build_text_report(shape, infos, titles, streaks, run_url="",
+def build_text_report(shape, infos, streaks, run_url="",
                       next_minutes=NEXT_REPORT_MINUTES):
-    """The plain-text message for a shape (silent returns None)."""
-    if shape == "new":
-        return build_new_text(infos, titles, run_url, next_minutes)
-    if shape == "failure":
-        return build_failure_text(infos, titles, streaks, run_url, next_minutes)
-    if shape in ("table", "mixed"):
-        return build_mixed_text(infos, titles, streaks, run_url, next_minutes)
-    return None
+    """The plain-text rendering of the same message (silent returns None)."""
+    if shape == "silent":
+        return None
+    return build_mixed_text(infos, streaks, run_url, next_minutes)
 
 
 def text_problems(text):
@@ -1249,23 +1080,23 @@ def _format_from_args(args):
     return fmt
 
 
-def _send(fmt, shape, infos, titles, streaks, run_num, blocks, run_url):
+def _send(fmt, shape, infos, streaks, run_num, blocks, run_url):
     """Build and send for one shape. Returns the Telegram response, or None."""
     if fmt == "legacy":
         return send_telegram(build_message(run_num, blocks))
 
     if fmt == "rich":
-        payload = build_report(shape, infos, titles, streaks, run_url)
+        payload = build_report(shape, infos, streaks, run_url)
         validate_rich_message(payload)
         result = send_rich_message(payload)
         if result and result.get("ok"):
             return result
         # A rich failure still owes him the news: send the plain text instead.
         print("Rich send failed; sending the plain-text message instead")
-        text = build_text_report(shape, infos, titles, streaks, run_url)
+        text = build_text_report(shape, infos, streaks, run_url)
         return send_telegram(text)
 
-    text = build_text_report(shape, infos, titles, streaks, run_url)
+    text = build_text_report(shape, infos, streaks, run_url)
     problems = text_problems(text)
     if problems:
         raise ValueError("invalid plain message: " + "; ".join(problems))
@@ -1279,7 +1110,6 @@ def run_report(dry_run=False, dump_json=False, fmt="plain"):
     infos = {src["tag"]: blocks.get(src["tag"]) for src in SOURCES}
     _mark_failed_steps(infos)
     shape = decide(infos)
-    titles = load_new_titles()
     run_time = _run_time(infos)
     run_url = github_run_url()
 
@@ -1298,11 +1128,11 @@ def run_report(dry_run=False, dump_json=False, fmt="plain"):
         return
 
     print(f"shape: {shape} | format: {fmt} | state "
-          f"{'found' if found else 'fresh'} | titles: {len(titles)}")
+          f"{'found' if found else 'fresh'}")
 
     if dry_run:
         if fmt == "rich":
-            payload = build_report(shape, infos, titles, streaks, run_url)
+            payload = build_report(shape, infos, streaks, run_url)
             validate_rich_message(payload)
             print(render_rich_preview(payload))
             if dump_json:
@@ -1311,7 +1141,7 @@ def run_report(dry_run=False, dump_json=False, fmt="plain"):
         elif fmt == "legacy":
             print(build_message(run_num, blocks))
         else:
-            text = build_text_report(shape, infos, titles, streaks, run_url)
+            text = build_text_report(shape, infos, streaks, run_url)
             problems = text_problems(text)
             if problems:
                 raise ValueError("invalid plain message: " + "; ".join(problems))
@@ -1320,7 +1150,7 @@ def run_report(dry_run=False, dump_json=False, fmt="plain"):
             print(as_plain(text))
         return
 
-    result = _send(fmt, shape, infos, titles, streaks, run_num, blocks, run_url)
+    result = _send(fmt, shape, infos, streaks, run_num, blocks, run_url)
     ok, detail = report_state.save_state(state, BASE_DIR)
     print(f"State {'saved' if ok else 'NOT saved'}: {detail}")
     if result and result.get("ok"):

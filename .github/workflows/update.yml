@@ -50,12 +50,8 @@ jobs:
           GIT_USER_EMAIL: ${{ secrets.GIT_USER_EMAIL }}
           GIT_USER_NAME:  ${{ secrets.GIT_USER_NAME }}
 
-      # --keep-delta: the report reads this run's new item titles from
-      # output/*/.delta, which this step would otherwise delete before the
-      # notify step runs. The runner is ephemeral, so the files are not left
-      # behind anywhere.
       - name: Push new items to Supabase (single-request batches)
-        run: python supabase_push.py --keep-delta
+        run: python supabase_push.py
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
