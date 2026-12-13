@@ -819,6 +819,45 @@ class TestPhase2(unittest.TestCase):
             with open(log_path, "w", encoding="utf-8") as f:
                 f.write(before)
 
+    # ----------------------------------------------------------------
+    # TEST 30: a saved browser page parses with the same shape as a fetched one
+    # ----------------------------------------------------------------
+    def test_30_parse_listing_from_saved_page(self):
+        sys.path.insert(0, BASE_DIR)
+        import update as up
+
+        html = '''<div id="postList">
+          <div class="postDiv"><a href="/seasons/%D9%85%D8%B3%D9%84%D8%B3%D9%84-alpha">
+            <img alt="\u0645\u0633\u0644\u0633\u0644 Alpha" data-src="https://static.faselhdcdn.com/a.jpg"></a></div>
+          <div class="postDiv"><a href="https://www.faselhd.cc/seasons/%D9%85%D8%B3%D9%84%D8%B3%D9%84-beta">
+            <img alt="\u0645\u0633\u0644\u0633\u0644 Beta" src="https://static.faselhdcdn.com/b.jpg"></a></div>
+        </div>'''
+        items = up.parse_listing(html, "fd-series", "https://www.faselhd.cc")
+        self.assertEqual(len(items), 2)
+        self.assertEqual(set(items[0]), {"section_key", "rank", "slug", "name", "img", "link"})
+        self.assertEqual(items[0]["slug"], "\u0645\u0633\u0644\u0633\u0644-alpha")
+        self.assertEqual(items[1]["link"],
+                         "https://www.faselhd.cc/seasons/%D9%85%D8%B3%D9%84%D8%B3%D9%84-beta")
+        with self.assertRaises(up.PageShapeChanged):
+            up.parse_listing("<html><body>nothing</body></html>", "fd-series")
+
+    # ----------------------------------------------------------------
+    # TEST 31: a section with no saved page is an error, not "no changes"
+    # ----------------------------------------------------------------
+    def test_31_missing_saved_page_is_an_error(self):
+        sys.path.insert(0, BASE_DIR)
+        import update as up
+
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            up.PAGES_DIR = tmp
+            try:
+                result = up.update_section("fd-series", "https://www.faselhd.cc", True)
+            finally:
+                up.PAGES_DIR = None
+        self.assertEqual(result["status"], "error")
+        self.assertIn("browser fetch", result["reason"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

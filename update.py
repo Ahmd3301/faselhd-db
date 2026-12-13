@@ -121,12 +121,64 @@ def site_path(section):
     return SITE_PATHS.get(section, section)
 
 
+# When set (--pages-dir), pages come from files a real browser session saved.
+PAGES_DIR = None
+
+
+def parse_listing(html, section, base_url=None):
+    """Parse one listing page into items. The single place that knows the shape.
+
+    Works on a full page or on just the #postList container, so a page saved
+    from a real browser session parses exactly like a page fetched by urllib.
+    Raises PageShapeChanged when the listing container is missing.
+    """
+    sel = parsel.Selector(text=html)
+    containers = sel.css("#postList .postDiv")
+    if not containers:
+        raise PageShapeChanged(f"no #postList .postDiv in the {section} page")
+
+    items = []
+    for container in containers:
+        anchor = container.css("a")
+        if not anchor:
+            continue
+        img = anchor.css("img")
+        if not img:
+            continue
+        name = img.attrib.get("alt", "").strip()
+        img_url = img.attrib.get("data-src") or img.attrib.get("src", "")
+        link = anchor.attrib.get("href", "")
+        if not name or not img_url or not link:
+            continue
+        norm_link = _normalize_link(link, base_url)
+        items.append({
+            "section_key": section,
+            "rank": 0,
+            "slug": _extract_slug(norm_link),
+            "name": name,
+            "img": img_url.strip(),
+            "link": norm_link,
+        })
+    return items
+
+
 def fetch_page(section, page_num, base_url, retries=5, cookie_header=None, ua=None):
     """Fetch one listing page, or raise.
 
     A challenge, a shape change and a network error are all raised: only a
     page with no listing container at all (end of pagination) comes back empty.
+
+    With PAGES_DIR set (--pages-dir) the page comes from a file a real browser
+    session saved, and a missing file means "not fetched that deep", which ends
+    the walk the same way the last page of a listing does.
     """
+    if PAGES_DIR:
+        path = os.path.join(PAGES_DIR, site_path(section), f"page-{page_num}.html")
+        if not os.path.exists(path):
+            return []
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            return parse_listing(f.read(), section, base_url)
+
     url = f"{base_url}/{site_path(section)}/page/{page_num}"
     status = 0
     html = ""
@@ -161,34 +213,7 @@ def fetch_page(section, page_num, base_url, retries=5, cookie_header=None, ua=No
     if looks_like_challenge(status, html):
         raise PageBlocked(f"HTTP {status} bot challenge on {url}")
 
-    sel = parsel.Selector(text=html)
-    containers = sel.css("#postList .postDiv")
-    if not containers:
-        raise PageShapeChanged(f"no #postList .postDiv on {url}")
-
-    items = []
-    for container in containers:
-        anchor = container.css("a")
-        if not anchor:
-            continue
-        img = anchor.css("img")
-        if not img:
-            continue
-        name = img.attrib.get("alt", "").strip()
-        img_url = img.attrib.get("data-src") or img.attrib.get("src", "")
-        link = anchor.attrib.get("href", "")
-        if not name or not img_url or not link:
-            continue
-        norm_link = _normalize_link(link, base_url)
-        items.append({
-            "section_key": section,
-            "rank": 0,
-            "slug": _extract_slug(norm_link),
-            "name": name,
-            "img": img_url.strip(),
-            "link": norm_link,
-        })
-    return items
+    return parse_listing(html, section, base_url)
 
 
 def _run_spider(spider_name, section, max_pages, base_url, extra_settings=None):
@@ -244,6 +269,11 @@ def _run_full_scrape(section, base_url):
 
 
 def update_section(section, base_url, dry_run, cookie_header=None, ua=None):
+    if PAGES_DIR and not os.path.exists(
+            os.path.join(PAGES_DIR, site_path(section), "page-1.html")):
+        return {"section": section, "status": "error",
+                "reason": "no page saved for this section "
+                          "(the browser fetch was blocked or failed)"}
     db = load_db(section)
 
     if db is None or not db.get("items"):
@@ -374,9 +404,16 @@ def main():
     parser.add_argument("--base-url", type=str, default=None, help="Override base URL (for testing)")
     parser.add_argument("--dry-run", action="store_true", help="Scrape and compare only, no writes")
     parser.add_argument("--root", type=str, default=None, help="Output root dir (default: output/FaselHD)")
+    parser.add_argument("--pages-dir", type=str, default=None,
+                        help="Read saved listing pages from DIR/<site-path>/page-N.html "
+                             "instead of the network (a real browser session fills it)")
+
     args = parser.parse_args()
 
-    global OUTPUT_DIR, DELTA_DIR
+    global OUTPUT_DIR, DELTA_DIR, PAGES_DIR
+    if args.pages_dir:
+        PAGES_DIR = args.pages_dir if os.path.isabs(args.pages_dir) \
+            else os.path.join(BASE_DIR, args.pages_dir)
     if args.root:
         OUTPUT_DIR = args.root if os.path.isabs(args.root) else os.path.join(BASE_DIR, args.root)
         DELTA_DIR = os.path.join(OUTPUT_DIR, ".delta")
