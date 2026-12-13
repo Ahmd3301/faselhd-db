@@ -1,5 +1,9 @@
 """Send the auto-update report (FaselHD + TopCinma + Ostora + Krmzy) to Telegram.
 
+The report is English-only: every string it writes is ASCII, scraped
+Arabic titles are not printed (see SHOW_TITLES), and a failure reason that
+quotes non-ASCII text is scrubbed before it goes out.
+
 A run sends nothing unless it has something to say, and the shape follows
 what happened (see "Report shapes" below): a quiet run is silent and only
 records state, a run with new items lists them, a run with one failure leads
@@ -300,6 +304,11 @@ def plain_text(rich):
 # The daily digest (--digest) replaces the quiet runs with one message a day.
 
 TITLE_CAP = 10          # a phone shows about a dozen lines before scrolling
+# The report is English-only. Scraped titles are mostly Arabic ("مسلسل The
+# Trials of Karen Read"), so the news list shows the section slugs and counts
+# instead of raw titles. Flip to True to show titles again and accept Arabic
+# in the message.
+SHOW_TITLES = False
 # Columns follow the design he approved: the Time column was dropped ("37s
 # against 44s is not a number you can act on, it belongs in the log") and the
 # skipped slugs are not in the message at all, they live in the run log.
@@ -446,12 +455,35 @@ def _section_blocks(infos):
 
 
 def _news_blocks(infos, titles):
-    """The item list, or the section breakdown when titles are unavailable."""
-    if titles:
+    """The item list, or the section breakdown when titles are unavailable.
+
+    With SHOW_TITLES off the report stays English-only: scraped titles are
+    mostly Arabic, so the section slugs and counts stand in for them.
+    """
+    if titles and SHOW_TITLES:
         return _title_blocks(titles)
     fallback = _section_blocks(infos)
     return fallback or [{"type": "paragraph",
                          "text": "Item names in the run log."}]
+
+
+def ascii_safe(text, limit=160):
+    """Force a scraped string to plain English-safe ASCII.
+
+    Failure reasons come out of exception text, which can quote a scraped
+    Arabic title. The report is English-only, so anything outside ASCII
+    becomes a single "?" rather than leaking Arabic into the message.
+    """
+    out = []
+    last_question = False
+    for ch in str(text):
+        if ch.isascii() and ch.isprintable():
+            out.append(ch)
+            last_question = False
+        elif not last_question:
+            out.append("?")
+            last_question = True
+    return " ".join("".join(out).split())[:limit]
 
 
 def _footer(next_minutes, run_url):
@@ -546,7 +578,7 @@ def build_failure_report(infos, titles, streaks, run_url="",
         {"type": "paragraph",
          "text": [_bold(f"{format_clock(_run_time(infos))} - {_label(tag)} failed")]},
         {"type": "paragraph",
-         "text": f"Reason: {info.get('failed') or 'no reason recorded'}"},
+         "text": f"Reason: {ascii_safe(info.get('failed') or 'no reason recorded')}"},
         {"type": "paragraph", "text": _streak_line(int(streaks.get(tag, 1)))} ,
     ]
     others = _others_line(infos, failed)
@@ -575,7 +607,7 @@ def build_table_report(infos, titles, streaks, run_url="",
 
     blocks = [{"type": "paragraph", "text": [_bold(lead)]}, _table_block(infos)]
     for tag in failed:
-        reason = (infos.get(tag) or {}).get("failed") or "no reason recorded"
+        reason = ascii_safe((infos.get(tag) or {}).get("failed") or "no reason recorded")
         blocks.append({"type": "paragraph",
                        "text": f"{_label(tag)}: {reason}"})
     repeated = [(tag, int(streaks.get(tag, 0))) for tag in failed
@@ -713,7 +745,7 @@ def _title_lines(titles, cap=TITLE_CAP):
 
 def _text_news_lines(infos, titles):
     """The item list, or the section breakdown when titles are unavailable."""
-    if titles:
+    if titles and SHOW_TITLES:
         return _title_lines(titles)
     lines = []
     for src in SOURCES:
@@ -765,7 +797,7 @@ def build_failure_text(infos, titles, streaks, run_url="",
 
     def rebuild(ts):
         lines = [f"<b>{format_clock(_run_time(infos))} - {_label(tag)} failed</b>",
-                 escape_html(f"Reason: {info.get('failed') or 'no reason recorded'}"),
+                 escape_html(f"Reason: {ascii_safe(info.get('failed') or 'no reason recorded')}"),
                  escape_html(_streak_line(int(streaks.get(tag, 1))))]
         others = _others_line(infos, failed)
         if others:
@@ -799,7 +831,7 @@ def build_mixed_text(infos, titles, streaks, run_url="",
             status = status_key(info)
             new_count = (info or {}).get("total_new", 0)
             if status == "failed":
-                reason = (info or {}).get("failed") or "no reason recorded"
+                reason = ascii_safe((info or {}).get("failed") or "no reason recorded")
                 lines.append(escape_html(f"{src['label']}: FAILED - {reason}"))
             elif status == "new":
                 lines.append(escape_html(f"{src['label']}: NEW {new_count}"))

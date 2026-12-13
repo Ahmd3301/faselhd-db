@@ -157,6 +157,18 @@ class MockOutputManager:
             _restore(self.section)
 
 
+def titles_on(module):
+    """Turn SHOW_TITLES on for one test: the report ships English-only."""
+    class _Ctx:
+        def __enter__(self):
+            self.old = module.SHOW_TITLES
+            module.SHOW_TITLES = True
+
+        def __exit__(self, *args):
+            module.SHOW_TITLES = self.old
+    return _Ctx()
+
+
 class TestPhase2(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -443,7 +455,8 @@ class TestPhase2(unittest.TestCase):
         import telegram_notify as tn
         infos = self._infos(faselhd={"total_new": 3}, ostora={"total_new": 9})
         titles = [f"Title {i}" for i in range(1, 15)]
-        payload = tn.build_report("new", infos, titles, {}, "https://example.com/run")
+        with titles_on(tn):
+            payload = tn.build_report("new", infos, titles, {}, "https://example.com/run")
         tn.validate_rich_message(payload)
 
         blocks = payload["blocks"]
@@ -538,15 +551,16 @@ class TestPhase2(unittest.TestCase):
         self.assertEqual(tn.non_ascii_strings(payload), [])
         self.assertEqual(tn.glyph_violations(payload), [])
 
-        # a real title with a glyph and Arabic text: glyph stripped, words kept
-        payload = tn.build_report("new", infos, ["انمي Magical★Explorer"], {}, "")
-        self.assertEqual(tn.glyph_violations(payload), [])
-        self.assertIn("Magical", tn.render_rich_preview(payload))
-        self.assertNotIn("\u2605", tn.render_rich_preview(payload))
-
-        # every string the report writes itself stays ASCII even then
-        chrome = [s for s in tn.iter_strings(payload) if not re.match(r"^\d+\. ", s)]
-        self.assertEqual([s for s in chrome if not s.isascii()], [])
+        with titles_on(tn):
+            # a real title with a glyph and Arabic text: glyph stripped, words kept
+            payload = tn.build_report("new", infos, ["انمي Magical★Explorer"], {}, "")
+            self.assertEqual(tn.glyph_violations(payload), [])
+            self.assertIn("Magical", tn.render_rich_preview(payload))
+            self.assertNotIn("\u2605", tn.render_rich_preview(payload))
+            # every string the report writes itself stays ASCII even then
+            chrome = [s for s in tn.iter_strings(payload)
+                      if not re.match(r"^\d+\. ", s)]
+            self.assertEqual([s for s in chrome if not s.isascii()], [])
 
     # ----------------------------------------------------------------
     # TEST 19: digest shapes, busy and clean
@@ -634,8 +648,10 @@ class TestPhase2(unittest.TestCase):
         sys.path.insert(0, BASE_DIR)
         import telegram_notify as tn
         infos = self._infos(faselhd={"total_new": 3}, ostora={"total_new": 9})
-        text = tn.build_text_report("new", infos, [f"Title {i}" for i in range(1, 13)],
-                                    {}, "https://example.com/run")
+        with titles_on(tn):
+            text = tn.build_text_report("new", infos,
+                                        [f"Title {i}" for i in range(1, 13)],
+                                        {}, "https://example.com/run")
         self.assertEqual(tn.text_problems(text), [])
         lines = text.split("\n")
         self.assertEqual(lines[0], "<b>13:31 UTC - 12 new items</b>")
@@ -654,8 +670,9 @@ class TestPhase2(unittest.TestCase):
         import telegram_notify as tn
         infos = self._infos(topcinma={"failed": "HTTP 522 from topcinma.com"},
                             faselhd={"total_new": 2})
-        text = tn.build_text_report("failure", infos, ["A", "B"],
-                                    {"topcinma": 2}, "")
+        with titles_on(tn):
+            text = tn.build_text_report("failure", infos, ["A", "B"],
+                                        {"topcinma": 2}, "")
         lines = text.split("\n")
         self.assertEqual(lines[0], "<b>13:31 UTC - TopCinma failed</b>")
         self.assertEqual(lines[1], "Reason: HTTP 522 from topcinma.com")
@@ -716,6 +733,35 @@ class TestPhase2(unittest.TestCase):
         self.assertIn("Clean day: 48 runs, nothing new, no failures.", clean_text)
 
     # ----------------------------------------------------------------
+    # TEST 27: the shipped report is English-only, Arabic titles included
+    # ----------------------------------------------------------------
+    def test_27_report_is_english_only(self):
+        sys.path.insert(0, BASE_DIR)
+        import telegram_notify as tn
+        self.assertFalse(tn.SHOW_TITLES)
+        arabic = ["مسلسل The Trials of Karen Read", "سكرة الحب", "انمي Magical★Explorer"]
+        infos = self._infos(faselhd={"total_new": 3}, ostora={"total_new": 9},
+                            topcinma={"failed": "KeyError: 'مسلسل شيء'"})
+        for shape in ("new", "failure", "table"):
+            payload = tn.build_report(shape, infos, arabic, {"topcinma": 2}, "")
+            self.assertEqual(tn.non_ascii_strings(payload), [], shape)
+            self.assertEqual(tn.glyph_violations(payload), [], shape)
+            text = tn.build_text_report(shape, infos, arabic, {"topcinma": 2}, "")
+            self.assertEqual([c for c in text if not c.isascii()], [], shape)
+        # the news list falls back to section slugs and counts
+        text = tn.build_text_report("new", infos, arabic, {}, "")
+        self.assertIn("FaselHD: 3 new", text)
+        # a reason that quotes Arabic is scrubbed, not passed through
+        self.assertIn("KeyError: '? ?'", tn.build_text_report(
+            "failure", infos, arabic, {"topcinma": 2}, ""))
+        # and the digest stays English too
+        digest = tn.build_digest({"day": {"date": "2026-12-13", "runs": 37,
+                                          "failed_runs": 2, "new_total": 34,
+                                          "per_site": {"topcinma": {"new": 21, "failed": 2}},
+                                          "longest_streak": {"site": "topcinma", "count": 2}}})
+        self.assertEqual(tn.non_ascii_strings(digest), [])
+
+    # ----------------------------------------------------------------
     # TEST 26: the preview shows quotations and flags stray header rows
     # ----------------------------------------------------------------
     def test_26_preview_quotations_and_headers(self):
@@ -747,22 +793,23 @@ class TestPhase2(unittest.TestCase):
         sys.path.insert(0, BASE_DIR)
         import telegram_notify as tn
         infos = self._infos(faselhd={"total_new": 3})
-        # glyphs stripped, Arabic kept
-        text = tn.build_text_report("new", infos, ["انمي Magical★Explorer"], {}, "")
-        self.assertNotIn("\u2605", text)
-        self.assertIn("انمي Magical Explorer", text)
-        self.assertEqual(tn.text_problems(text), [])
-        # HTML is escaped in scraped titles
-        text = tn.build_text_report("new", infos, ["Tom & Jerry <3"], {}, "")
-        self.assertIn("Tom &amp; Jerry &lt;3", text)
-        # every line the report writes itself is ASCII, titles aside
-        chrome = [ln for ln in text.split("\n") if not re.match(r"^\d+\. ", ln)]
-        self.assertEqual([ln for ln in chrome if not ln.isascii()], [])
-        # a very long title list still fits sendMessage's limit
-        long_titles = ["X" * 300] * 40
-        text = tn.build_text_report("new", infos, long_titles, {}, "")
-        self.assertLessEqual(len(text), tn.TEXT_LIMIT)
-        self.assertEqual(tn.text_problems(text), [])
+        with titles_on(tn):
+            # glyphs stripped, Arabic kept
+            text = tn.build_text_report("new", infos, ["انمي Magical★Explorer"], {}, "")
+            self.assertNotIn("\u2605", text)
+            self.assertIn("انمي Magical Explorer", text)
+            self.assertEqual(tn.text_problems(text), [])
+            # HTML is escaped in scraped titles
+            text = tn.build_text_report("new", infos, ["Tom & Jerry <3"], {}, "")
+            self.assertIn("Tom &amp; Jerry &lt;3", text)
+            # every line the report writes itself is ASCII, titles aside
+            chrome = [ln for ln in text.split("\n") if not re.match(r"^\d+\. ", ln)]
+            self.assertEqual([ln for ln in chrome if not ln.isascii()], [])
+            # a very long title list still fits sendMessage's limit
+            long_titles = ["X" * 300] * 40
+            text = tn.build_text_report("new", infos, long_titles, {}, "")
+            self.assertLessEqual(len(text), tn.TEXT_LIMIT)
+            self.assertEqual(tn.text_problems(text), [])
 
 
 if __name__ == "__main__":
