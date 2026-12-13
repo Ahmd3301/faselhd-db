@@ -400,6 +400,115 @@ class TestPhase2(unittest.TestCase):
         self.assertIn("Total: +7 new", msg)
         self.assertIn("FaselHD 4 + TopCinma 0 + Ostora 3", msg)
 
+    # ----------------------------------------------------------------
+    # TEST 14: rich report payload is a valid sendRichMessage table
+    # ----------------------------------------------------------------
+    def test_14_notify_rich_payload(self):
+        sys.path.insert(0, BASE_DIR)
+        import telegram_notify as tn
+        blocks = {
+            "faselhd": {"run_time": "2026-12-13T13:01:05Z",
+                        "updated": [("fd-series", 4)], "skipped": ["fd-anime"],
+                        "total_new": 4, "changed": 1, "duration": "37s",
+                        "failed": None, "full": False},
+            "topcinma": {"run_time": "2026-12-13T13:01:05Z", "updated": [],
+                         "skipped": ["tc-series-anime"], "total_new": 0,
+                         "changed": 0, "duration": "44s", "failed": None,
+                         "full": False},
+        }
+        payload = tn.build_rich_message(3892, blocks)
+        counters = tn.validate_rich_message(payload)
+        self.assertGreater(counters["blocks"], 0)
+        self.assertLess(counters["chars"], tn.RICH_TEXT_LIMIT)
+
+        kinds = [b["type"] for b in payload["blocks"]]
+        self.assertEqual(kinds[0], "heading")
+        self.assertIn("table", kinds)
+        self.assertIn("details", kinds)
+        self.assertEqual(kinds[-1], "footer")
+
+        table = next(b for b in payload["blocks"] if b["type"] == "table")
+        self.assertEqual(len(table["cells"]), 1 + len(tn.SOURCES))
+        for row in table["cells"]:
+            self.assertEqual(len(row), 5)
+        self.assertTrue(all(cell["is_header"] for cell in table["cells"][0]))
+
+        # exactly one of blocks/html/markdown, and entity detection off
+        self.assertNotIn("html", payload)
+        self.assertNotIn("markdown", payload)
+        self.assertTrue(payload["skip_entity_detection"])
+
+        # the +N lands in the row of the site that gained items, the slugs do not
+        faselhd_row = table["cells"][1]
+        self.assertIn("+4", [cell["text"] for cell in faselhd_row])
+        topcinma_row = table["cells"][2]
+        self.assertEqual(topcinma_row[2]["text"], "—")
+        self.assertNotIn("tc-series-anime", json.dumps(table, ensure_ascii=False))
+
+        details = next(b for b in payload["blocks"] if b["type"] == "details")
+        self.assertFalse(details["is_open"])
+        self.assertIn("tc-series-anime", json.dumps(details, ensure_ascii=False))
+
+    # ----------------------------------------------------------------
+    # TEST 15: the table renders as readable plain text for review
+    # ----------------------------------------------------------------
+    def test_15_notify_rich_preview(self):
+        sys.path.insert(0, BASE_DIR)
+        import telegram_notify as tn
+        blocks = {
+            "faselhd": {"run_time": "2026-12-13T13:01:05Z", "updated": [],
+                        "skipped": ["fd-anime"], "total_new": 0, "changed": 0,
+                        "duration": "37s", "failed": None, "full": False},
+        }
+        payload = tn.build_rich_message(3892, blocks)
+        text = tn.render_rich_preview(payload)
+        self.assertIn("Auto Update Report #3892", text)
+        self.assertIn("FaselHD", text)
+        self.assertIn("Status", text)
+        self.assertIn("Next report in 30 minutes", text)
+        # all four sites appear even when only one has data
+        for src in tn.SOURCES:
+            self.assertIn(src["label"], text)
+
+    # ----------------------------------------------------------------
+    # TEST 16: validator rejects what Telegram would reject
+    # ----------------------------------------------------------------
+    def test_16_notify_rich_validator(self):
+        sys.path.insert(0, BASE_DIR)
+        import telegram_notify as tn
+        import copy
+
+        # no data at all is still a valid report
+        tn.validate_rich_message(tn.build_rich_message(1, {}))
+
+        payload = tn.build_rich_message(1, {})
+        broken = copy.deepcopy(payload)
+        broken["blocks"][0]["type"] = "table?"
+        with self.assertRaises(ValueError):
+            tn.validate_rich_message(broken)
+
+        broken = copy.deepcopy(payload)
+        table = next(b for b in broken["blocks"] if b["type"] == "table")
+        table["cells"][1][0]["align"] = "middle"
+        with self.assertRaises(ValueError):
+            tn.validate_rich_message(broken)
+
+        broken = copy.deepcopy(payload)
+        table = next(b for b in broken["blocks"] if b["type"] == "table")
+        table["cells"][1] = [{"text": "x"}] * (tn.RICH_COLUMN_LIMIT + 1)
+        with self.assertRaises(ValueError):
+            tn.validate_rich_message(broken)
+
+        broken = copy.deepcopy(payload)
+        broken["markdown"] = "| a | b |"
+        with self.assertRaises(ValueError):
+            tn.validate_rich_message(broken)
+
+        broken = copy.deepcopy(payload)
+        broken["blocks"].append({"type": "paragraph", "text": "x" * 40000})
+        with self.assertRaises(ValueError):
+            tn.validate_rich_message(broken)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
