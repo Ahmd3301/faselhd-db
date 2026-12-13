@@ -89,8 +89,6 @@ MONTHS_EN = {
 WEEKDAYS_EN = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday",
                "Saturday", "Sunday"]
 
-DIGEST_TIME = "21:00 Cairo (19:00 UTC)"
-
 # Characters that count as a glyph rather than text: emoji, flags, dingbats,
 # arrows, and the punctuation block that holds en/em dashes and bullets.
 GLYPH_RANGES = ((0x1F000, 0x1FAFF), (0x1F1E6, 0x1F1FF), (0x2600, 0x27BF),
