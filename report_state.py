@@ -90,6 +90,15 @@ def _git(args, cwd):
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
 
 
+# commit-tree needs a committer identity. A CI runner has none configured, and
+# the notify step does not set one, so every state save failed with
+# "empty ident name" and the streaks never accumulated.
+def _identity_args():
+    name = os.environ.get("GIT_USER_NAME") or "faselhd-bot"
+    email = os.environ.get("GIT_USER_EMAIL") or "faselhd-bot@users.noreply.github.com"
+    return ["-c", f"user.name={name}", "-c", f"user.email={email}"]
+
+
 def load_state(repo_dir=".", fetch=True):
     """Read the last committed state. Returns (state, found)."""
     day = cairo_day()
@@ -171,7 +180,7 @@ def save_state(state, repo_dir=".", message=None, attempts=2):
             got = _git(["fetch", "--depth=1", "origin", STATE_BRANCH], repo_dir)
             parent = _git(["rev-parse", "FETCH_HEAD"], repo_dir).stdout.strip() if got.returncode == 0 else ""
             msg = message or f"state: run {state.get('last_run', {}).get('num')} {state.get('updated_at')}"
-            cmd = ["commit-tree", tree_sha, "-m", msg]
+            cmd = [*_identity_args(), "commit-tree", tree_sha, "-m", msg]
             if parent:
                 cmd += ["-p", parent]
             commit = _git(cmd, repo_dir)

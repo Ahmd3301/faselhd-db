@@ -65,6 +65,8 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID:  ${{ secrets.TELEGRAM_CHAT_ID }}
+          GIT_USER_EMAIL: ${{ secrets.GIT_USER_EMAIL }}
+          GIT_USER_NAME:  ${{ secrets.GIT_USER_NAME }}
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
           REPORT_FAILED_STEPS: ${{ steps.faselhd.outcome == 'failure' && 'faselhd ' || '' }}${{ steps.topcinma.outcome == 'failure' && 'topcinma ' || '' }}${{ steps.ostora.outcome == 'failure' && 'ostora ' || '' }}${{ steps.krmzy.outcome == 'failure' && 'krmzy ' || '' }}
 
