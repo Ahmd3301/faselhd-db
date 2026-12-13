@@ -44,7 +44,7 @@ Ostora - up to date - 28s
 skipped: {OSTORA_SKIPPED}
 ---
 04---
-\U0001F1F9\U0001F1F7 Krmzy - up to date - 3s
+Krmzy - up to date - 3s
 skipped: kr-series
 ---
 Total: (+0 new) (91Sec)
@@ -131,10 +131,10 @@ class TestReport(unittest.TestCase):
         text = tn.build_report_text(infos, 1)
         for char in "<>|*`_":
             self.assertNotIn(char, text)
-        # the Krmzy flag is the only non-ASCII character, and it appears once
-        flag = "\U0001F1F9\U0001F1F7"
-        self.assertEqual(text.count(flag), 1)
-        self.assertEqual([c for c in text.replace(flag, "") if not c.isascii()], [])
+        # plain text means plain: no emoji, no flag, nothing outside ASCII
+        self.assertEqual([c for c in text if not c.isascii()], [])
+        self.assertEqual([c for c in text if tn.is_glyph(c)], [])
+        self.assertNotIn("\U0001F1F9\U0001F1F7", text)
         self.assertEqual(tn.text_problems(text), [])
 
     def test_6_the_run_decides_whether_to_speak(self):

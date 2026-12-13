@@ -72,10 +72,9 @@ SOURCES = [
                   "os-ar26-movies", "os-ar25-movies", "os-ar24-movies",
                   "os-ar23-movies", "os-ar22-movies", "os-ar21-movies",
                   "os-ar20-movies"]},
-    # The only glyph in the report: his example carries Krmzy's flag, and
-    # nothing else may add an emoji without asking him first.
-    {"tag": "krmzy", "label": "Krmzy", "flag": "\U0001F1F9\U0001F1F7",
-     "sections": ["kr-series"]},
+    # No emoji and no flag here: he asked for the text of the message and
+    # nothing else, so every character in the report is plain ASCII.
+    {"tag": "krmzy", "label": "Krmzy", "sections": ["kr-series"]},
 ]
 
 NEXT_REPORT_MINUTES = 30
@@ -305,7 +304,7 @@ def build_report_text(infos, run_num):
         seconds = _duration_seconds(info)
         if seconds is not None:
             total_seconds += seconds
-        name = f"{src['flag']} {src['label']}" if src.get("flag") else src["label"]
+        name = src["label"]
         head = f"{name} - {_status_word(info)}"
         if seconds is not None:
             head += f" - {seconds}s"
@@ -323,11 +322,10 @@ def build_report_text(infos, run_num):
 
 
 def text_problems(text):
-    """Checks the message before it is sent: length, no markup, no extra glyphs.
+    """Checks the message before it is sent: length, no markup, no glyphs.
 
-    The Krmzy flag is the one non-ASCII character the report may contain; every
-    other character is ASCII, because his client renders markup literally and
-    nothing else belongs in his format.
+    Every character in the report is ASCII. His client renders markup
+    literally, and an emoji is not part of the format he wrote.
     """
     problems = []
     if not text or not text.strip():
@@ -337,11 +335,12 @@ def text_problems(text):
     for char in "<>|*`_":
         if char in text:
             problems.append(f"markup character {char!r} present")
-    allowed = "".join(src["flag"] for src in SOURCES if src.get("flag"))
-    plain = text.replace(allowed, "") if allowed else text
-    stray = [c for c in plain if not c.isascii()]
+    stray = [c for c in text if not c.isascii()]
     if stray:
         problems.append(f"non-ASCII characters present: {stray[:5]}")
+    glyphs = [c for c in text if is_glyph(c)]
+    if glyphs:
+        problems.append(f"glyph characters present: {glyphs[:5]}")
     return problems
 
 
