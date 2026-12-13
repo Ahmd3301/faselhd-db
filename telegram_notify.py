@@ -206,12 +206,13 @@ RICH_DEPTH_LIMIT = 16
 # Short status words keep the table narrow on a phone; the legend under the
 # table spells them out, so nothing is lost.
 STATUS_CELL = {
-    "ok": "✅ ok",
-    "new": "🆕 new",
-    "failed": "🔴 failed",
-    "nodata": "⏸ none",
+    "ok": "OK",
+    "new": "NEW",
+    "failed": "FAILED",
+    "nodata": "NONE",
 }
-STATUS_LEGEND = "✅ up to date · 🆕 new items · 🔴 failed · ⏸ no data"
+# One word needs a word of explanation; the rest read for themselves.
+STATUS_LEGEND = "NONE = no data for this site"
 
 
 def format_date_short(iso_str):
@@ -219,7 +220,7 @@ def format_date_short(iso_str):
     try:
         dt = datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
         clock = dt.strftime("%I:%M %p").lstrip("0")
-        return f"{dt.strftime('%a, %d %b %Y')} · {clock} UTC"
+        return f"{dt.strftime('%a, %d %b %Y')}, {clock} UTC"
     except Exception:
         return iso_str
 
@@ -263,6 +264,23 @@ def _updated_sections(info):
     return len(info.get("updated") or []) or (info.get("changed") or 0)
 
 
+def iter_strings(node):
+    """Every string inside a payload, in order (used by the ASCII check)."""
+    if isinstance(node, str):
+        yield node
+    elif isinstance(node, dict):
+        for value in node.values():
+            yield from iter_strings(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from iter_strings(item)
+
+
+def non_ascii_strings(payload):
+    """Strings in the payload that are not plain ASCII, for the emoji-free rule."""
+    return [text for text in iter_strings(payload) if not text.isascii()]
+
+
 def _bold(text):
     return {"type": "bold", "text": text}
 
@@ -295,17 +313,17 @@ def build_rich_message(run_num, blocks, next_minutes=NEXT_REPORT_MINUTES, run_ur
     total_seconds = sum(duration_seconds((infos[s["tag"]] or {}).get("duration"))
                         for s in SOURCES)
 
-    # Header: report number, the one number that matters, then the clock.
-    headline = [{"type": "bold", "text": f"+{total_new} new"},
-                f" · {len(SOURCES)} sites"]
-    if updated_sections:
-        headline.append(f" · {updated_sections} updated")
-    if failed:
-        headline.append(f" · ⚠ {len(failed)} failed")
-
-    stamp = f"🗓 {format_date_short(run_time)}"
-    if total_seconds:
-        stamp += f" · ⏱ {format_total_duration(total_seconds)} total"
+    # Header, two plain lines: report number and time, then the counts.
+    # Words only - no emoji and no glyphs standing in for words.
+    stamp = f"Auto Update Report #{run_num} - {format_date_short(run_time)}"
+    if total_new or failed:
+        headline = f"{total_new} new, {len(SOURCES)} sites"
+        if updated_sections:
+            headline += f", {updated_sections} sections updated"
+        if failed:
+            headline += f", {len(failed)} failed"
+    else:
+        headline = f"{total_new} new, {len(SOURCES)} sites, all up to date"
 
     # One row per site, five columns. No slug lists here.
     header = [
@@ -320,11 +338,11 @@ def build_rich_message(run_num, blocks, next_minutes=NEXT_REPORT_MINUTES, run_ur
         info = infos[src["tag"]]
         new_count = (info or {}).get("total_new", 0)
         rows.append([
-            {"text": f"{src['icon']} {src['label']}"},
+            {"text": src["label"]},
             {"text": STATUS_CELL[status_key(info)]},
-            {"text": f"+{new_count}" if new_count else "—", "align": "right"},
-            {"text": (info or {}).get("duration") or "—", "align": "right"},
-            {"text": str(len((info or {}).get("skipped") or [])) or "0", "align": "right"},
+            {"text": str(new_count) if new_count else "-", "align": "right"},
+            {"text": (info or {}).get("duration") or "-", "align": "right"},
+            {"text": str(len((info or {}).get("skipped") or [])), "align": "right"},
         ])
 
     # Section-level detail lives behind one tap, collapsed by default.
@@ -333,7 +351,7 @@ def build_rich_message(run_num, blocks, next_minutes=NEXT_REPORT_MINUTES, run_ur
         info = infos[src["tag"]]
         if info is None:
             detail_blocks.append({"type": "paragraph",
-                                  "text": [f"{src['icon']} {src['label']} — no data yet"]})
+                                  "text": [f"{src['label']} - no data yet"]})
             continue
         parts = []
         gained = {sec for sec, _ in (info.get("updated") or [])}
@@ -354,28 +372,26 @@ def build_rich_message(run_num, blocks, next_minutes=NEXT_REPORT_MINUTES, run_ur
                 parts.append("nothing to report")
         detail_blocks.append({
             "type": "paragraph",
-            "text": [_bold(f"{src['icon']} {src['label']}"), " — " +
-                     (" · ".join(parts) if parts else "nothing to report")],
+            "text": [_bold(src["label"]), " - " +
+                     ("; ".join(parts) if parts else "nothing to report")],
         })
     bits = []
     if skipped_sections:
         bits.append(f"{skipped_sections} skipped")
     if updated_sections:
         bits.append(f"{updated_sections} updated")
-    summary = "Details · " + (", ".join(bits) + " sections" if bits
+    summary = "Details - " + (", ".join(bits) + " sections" if bits
                               else "per-site breakdown")
 
-    footer = [f"⏳ Next report in {next_minutes} minutes"]
+    footer = [f"Next report in {next_minutes} minutes"]
     if run_url:
-        footer.append(" · ")
+        footer.append(" - ")
         footer.append({"type": "url", "text": "run log", "url": run_url})
 
     payload = {
         "blocks": [
-            {"type": "heading", "size": 3,
-             "text": f"🔄 Auto Update Report #{run_num}"},
+            {"type": "heading", "size": 4, "text": stamp},
             {"type": "paragraph", "text": headline},
-            {"type": "paragraph", "text": stamp},
             {"type": "table", "cells": rows,
              "is_striped": True, "is_compact": True,
              "caption": STATUS_LEGEND},
@@ -602,7 +618,7 @@ def render_rich_preview(payload):
             if kind in ("heading", "paragraph", "footer", "preformatted"):
                 lines.append(indent + plain_text(block.get("text", "")))
             elif kind == "divider":
-                lines.append(indent + "─" * 34)
+                lines.append(indent + "-" * 34)
             elif kind == "table":
                 rows = [[plain_text(cell.get("text", "")) for cell in row]
                         for row in block.get("cells") or []]
@@ -627,12 +643,12 @@ def render_rich_preview(payload):
                     lines.append(indent + plain_text(caption))
             elif kind == "details":
                 state = "expanded" if block.get("is_open") else "collapsed"
-                lines.append(indent + f"▸ {plain_text(block.get('summary', ''))} "
+                lines.append(indent + f"> {plain_text(block.get('summary', ''))} "
                                       f"[{state}]")
                 walk(block.get("blocks") or [], indent + "   ")
             elif kind == "list":
                 for item in block.get("items") or []:
-                    walk(item.get("blocks") or [], indent + "  • ")
+                    walk(item.get("blocks") or [], indent + "  - ")
 
     walk(payload.get("blocks") or [])
     return "\n".join(lines)

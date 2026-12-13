@@ -440,9 +440,10 @@ class TestPhase2(unittest.TestCase):
 
         # the +N lands in the row of the site that gained items, the slugs do not
         faselhd_row = table["cells"][1]
-        self.assertIn("+4", [cell["text"] for cell in faselhd_row])
+        self.assertIn("4", [cell["text"] for cell in faselhd_row])
+        self.assertNotIn("+4", [cell["text"] for cell in faselhd_row])
         topcinma_row = table["cells"][2]
-        self.assertEqual(topcinma_row[2]["text"], "—")
+        self.assertEqual(topcinma_row[2]["text"], "-")
         self.assertNotIn("tc-series-anime", json.dumps(table, ensure_ascii=False))
 
         details = next(b for b in payload["blocks"] if b["type"] == "details")
@@ -508,6 +509,28 @@ class TestPhase2(unittest.TestCase):
         broken["blocks"].append({"type": "paragraph", "text": "x" * 40000})
         with self.assertRaises(ValueError):
             tn.validate_rich_message(broken)
+
+    # ----------------------------------------------------------------
+    # TEST 17: the report carries no emoji, no flags, no glyphs at all
+    # ----------------------------------------------------------------
+    def test_17_notify_report_is_ascii(self):
+        sys.path.insert(0, BASE_DIR)
+        import telegram_notify as tn
+        blocks = {
+            "faselhd": {"run_time": "2026-12-13T13:01:05Z",
+                        "updated": [("fd-series", 4)], "skipped": ["fd-anime"],
+                        "total_new": 4, "changed": 1, "duration": "37s",
+                        "failed": None, "full": False},
+            "topcinma": {"run_time": "2026-12-13T13:01:05Z", "updated": [],
+                         "skipped": ["tc-series-anime"], "total_new": 0,
+                         "changed": 0, "duration": "44s",
+                         "failed": "HTTP 522 after 3 retries", "full": False},
+        }
+        payload = tn.build_rich_message(3892, blocks,
+                                        run_url="https://github.com/x/y/actions/runs/1")
+        self.assertEqual(tn.non_ascii_strings(payload), [])
+        text = tn.render_rich_preview(payload)
+        self.assertEqual([ch for ch in text if not ch.isascii()], [])
 
 
 if __name__ == "__main__":
