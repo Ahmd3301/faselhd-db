@@ -1164,6 +1164,13 @@ def run_digest(dry_run=False, dump_json=False, fmt="plain"):
     state, found = report_state.load_state(BASE_DIR)
     print(f"digest | format: {fmt} | state {'found' if found else 'fresh'}")
 
+    # Two triggers can ask for the same day's digest (the cron, and the update
+    # workflow that dispatches it). The day flag makes the second one a no-op,
+    # so a duplicate trigger can never send a second digest.
+    if report_state.digest_already_sent(state):
+        print(f"digest already sent for {state['day']['date']}, nothing to do")
+        return
+
     if fmt == "rich":
         payload = build_digest(state, github_run_url())
         validate_rich_message(payload)
@@ -1190,7 +1197,14 @@ def run_digest(dry_run=False, dump_json=False, fmt="plain"):
         result = send_telegram(text)
 
     if result and result.get("ok"):
-        print("Telegram digest sent OK")
+        report_state.mark_digest_sent(state)
+        ok, detail = report_state.save_state(
+            state, BASE_DIR,
+            message=f"state: digest sent {state['day']['date']}")
+        print("Telegram digest sent OK"
+              + (f" (message {result.get('result', {}).get('message_id')})"
+                 if isinstance(result.get("result"), dict) else ""))
+        print("state saved" if ok else f"state NOT saved: {detail}")
     else:
         print(f"Telegram result: {result}")
 

@@ -10238,3 +10238,18 @@ Run: 2026-12-13T19:28:54Z [faselhd]
 Total new (faselhd): 0 items across 0 sections
 Duration (faselhd): 57s
 
+Run: 2026-12-13T19:49:49Z [faselhd]
+[fd-series      ] +5 -> new total
+Total new (faselhd): 5 items across 1 sections
+Duration (faselhd): 4s
+
+Run: 2026-12-13T19:50:00Z [faselhd]
+[fd-series      ] +24 -> new total
+Total new (faselhd): 24 items across 1 sections
+Duration (faselhd): 4s
+
+Run: 2026-12-13T19:50:09Z [faselhd]
+[fd-series      ] +0  -> skipped
+Total new (faselhd): 0 items across 0 sections
+Duration (faselhd): 1s
+

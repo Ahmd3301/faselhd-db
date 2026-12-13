@@ -5,6 +5,9 @@ on:
 
 permissions:
   contents: write
+  # The daily digest is triggered from here: GitHub's cron for it is
+  # best-effort and missed its only daily slot on 2026-12-13.
+  actions: write
 
 jobs:
   update:
@@ -56,6 +59,19 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+
+      # The digest used to depend on its own cron, which is best-effort: on
+      # 2026-12-13 it missed the only slot it has. This workflow is dispatched
+      # every 30 minutes, so the first run at or after 19:00 UTC asks for the
+      # digest. The script checks that none ran today, and the digest itself
+      # refuses to send twice for the same day, so a cron that does fire is
+      # harmless.
+      - name: Dispatch the daily digest if it has not run today
+        if: github.event_name == 'workflow_dispatch'
+        run: python scripts/dispatch_digest.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
 
       # always(): a failed scraper or a failed Supabase push must still be
       # reported. The script decides whether this run deserves a message;

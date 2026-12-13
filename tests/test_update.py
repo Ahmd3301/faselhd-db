@@ -894,6 +894,21 @@ class TestPhase2(unittest.TestCase):
         for msg in (start, daily, back):
             self.assertEqual([c for c in msg if tn.is_glyph(c)], [])
 
+    # ----------------------------------------------------------------
+    # TEST 33: one digest per Cairo day, whichever trigger asks for it
+    # ----------------------------------------------------------------
+    def test_33_digest_sends_once_a_day(self):
+        sys.path.insert(0, BASE_DIR)
+        import report_state as rs
+
+        state = rs.empty_state("2026-12-13")
+        self.assertFalse(rs.digest_already_sent(state))
+        rs.mark_digest_sent(state)
+        self.assertTrue(rs.digest_already_sent(state))
+        self.assertEqual(state["day"]["digest_sent"], "2026-12-13")
+        state["day"] = rs._day_block("2026-12-14")
+        self.assertFalse(rs.digest_already_sent(state))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

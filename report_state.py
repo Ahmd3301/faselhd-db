@@ -62,7 +62,21 @@ def _day_block(day):
         "new_total": 0,
         "per_site": {tag: {"new": 0, "failed": 0} for tag in SOURCES},
         "longest_streak": {"site": None, "count": 0},
+        "digest_sent": None,
     }
+
+
+def mark_digest_sent(state, day=None):
+    """Record that the day's digest went out, so a second trigger stays quiet."""
+    day = day or state.get("day", {}).get("date")
+    state.setdefault("day", {})["digest_sent"] = day
+    return state
+
+
+def digest_already_sent(state, day=None):
+    day = day or state.get("day", {}).get("date")
+    return bool(state.get("day", {}).get("digest_sent")) and \
+        state["day"]["digest_sent"] == day
 
 
 def empty_state(day=None):
