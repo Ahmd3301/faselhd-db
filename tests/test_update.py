@@ -264,7 +264,10 @@ class TestPhase2(unittest.TestCase):
     # TEST 7: Dry-run against real site
     # ----------------------------------------------------------------
     def test_7_dry_run_real_site(self):
-        # Use real site data — backup mock-free section
+        # Use real site data — backup mock-free section.
+        # The live site sits behind a Cloudflare challenge: from a datacenter IP
+        # the honest outcome is "error" with a reason, never a silent
+        # "no_changes". Any of the three outcomes is fine, silence is not.
         had = _backup(REAL_SECTION)
         try:
             result = subprocess.run(
@@ -272,10 +275,14 @@ class TestPhase2(unittest.TestCase):
                 cwd=BASE_DIR, capture_output=True, text=True,
             )
             self.assertEqual(result.returncode, 0)
+            out = result.stdout.lower()
             self.assertTrue(
-                "no_changes" in result.stdout.lower() or
-                "full_scrape_needed" in result.stdout.lower()
+                "no_changes" in out or
+                "full_scrape_needed" in out or
+                "error" in out
             )
+            if "error" in out:
+                self.assertIn("challenge", out)
         finally:
             _delete(REAL_SECTION)
             if had:
@@ -775,6 +782,118 @@ class TestPhase2(unittest.TestCase):
             [{"text": "FaselHD"}],
         ]}]}
         self.assertNotIn("<- header row", tn.render_rich_preview(clean))
+    # ----------------------------------------------------------------
+    # TEST 28: a challenge page is an error, not an empty listing
+    # ----------------------------------------------------------------
+    def test_28_challenge_is_not_an_empty_listing(self):
+        sys.path.insert(0, BASE_DIR)
+        import update as up
+
+        self.assertTrue(up.looks_like_challenge(403, ""))
+        self.assertTrue(up.looks_like_challenge(503, ""))
+        self.assertTrue(up.looks_like_challenge(200, "<title>Just a moment...</title>"))
+        self.assertTrue(up.looks_like_challenge(200, "window._cf_chl_opt = {}"))
+        self.assertTrue(up.looks_like_challenge(200, "Attention Required! | Cloudflare"))
+        self.assertFalse(up.looks_like_challenge(200, "<div id='postList'></div>"))
+
+    # ----------------------------------------------------------------
+    # TEST 29: a blocked section is written to the log as FAILED
+    # ----------------------------------------------------------------
+    def test_29_blocked_section_reports_failed(self):
+        sys.path.insert(0, BASE_DIR)
+        import update as up
+
+        log_path = os.path.join(BASE_DIR, "update_log.txt")
+        before = ""
+        if os.path.exists(log_path):
+            with open(log_path, encoding="utf-8") as f:
+                before = f.read()
+        try:
+            up.write_log([{"section": "fd-series", "status": "error",
+                           "reason": "HTTP 403 bot challenge on /series/page/1"}], 3.0)
+            with open(log_path, encoding="utf-8") as f:
+                after = f.read()
+            self.assertIn("FAILED:", after[len(before):])
+            self.assertIn("bot challenge", after[len(before):])
+        finally:
+            with open(log_path, "w", encoding="utf-8") as f:
+                f.write(before)
+
+    # ----------------------------------------------------------------
+    # TEST 30: a saved browser page parses with the same shape as a fetched one
+    # ----------------------------------------------------------------
+    def test_30_parse_listing_from_saved_page(self):
+        sys.path.insert(0, BASE_DIR)
+        import update as up
+
+        html = '''<div id="postList">
+          <div class="postDiv"><a href="/seasons/%D9%85%D8%B3%D9%84%D8%B3%D9%84-alpha">
+            <img alt="\u0645\u0633\u0644\u0633\u0644 Alpha" data-src="https://static.faselhdcdn.com/a.jpg"></a></div>
+          <div class="postDiv"><a href="https://www.faselhd.cc/seasons/%D9%85%D8%B3%D9%84%D8%B3%D9%84-beta">
+            <img alt="\u0645\u0633\u0644\u0633\u0644 Beta" src="https://static.faselhdcdn.com/b.jpg"></a></div>
+        </div>'''
+        items = up.parse_listing(html, "fd-series", "https://www.faselhd.cc")
+        self.assertEqual(len(items), 2)
+        self.assertEqual(set(items[0]), {"section_key", "rank", "slug", "name", "img", "link"})
+        self.assertEqual(items[0]["slug"], "\u0645\u0633\u0644\u0633\u0644-alpha")
+        self.assertEqual(items[1]["link"],
+                         "https://www.faselhd.cc/seasons/%D9%85%D8%B3%D9%84%D8%B3%D9%84-beta")
+        with self.assertRaises(up.PageShapeChanged):
+            up.parse_listing("<html><body>nothing</body></html>", "fd-series")
+
+    # ----------------------------------------------------------------
+    # TEST 31: a section with no saved page is an error, not "no changes"
+    # ----------------------------------------------------------------
+    def test_31_missing_saved_page_is_an_error(self):
+        sys.path.insert(0, BASE_DIR)
+        import update as up
+
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            up.PAGES_DIR = tmp
+            try:
+                result = up.update_section("fd-series", "https://www.faselhd.cc", True)
+            finally:
+                up.PAGES_DIR = None
+        self.assertEqual(result["status"], "error")
+        self.assertIn("browser fetch", result["reason"])
+
+    # ----------------------------------------------------------------
+    # TEST 32: FaselHD alerts fire once, then daily, then on recovery
+    # ----------------------------------------------------------------
+    def test_32_alert_transitions(self):
+        sys.path.insert(0, BASE_DIR)
+        import faselhd_alert as fa
+        from datetime import datetime, timedelta, timezone
+
+        t0 = datetime(2026, 12, 13, 18, 0, tzinfo=timezone.utc)
+        ok = {"status": "ok", "since": None, "last_alert": None,
+              "last_ok": "2026-12-13T17:30:00Z"}
+        start = fa.decide(ok, "failed", "HTTP 403 bot challenge", 0, t0)
+        self.assertIn("refresh failed", start)
+        self.assertIn("HTTP 403", start)
+        self.assertIn("once a day", start)
+
+        failing = {"status": "failed", "since": "2026-12-13T18:00:00Z",
+                   "last_alert": "2026-12-13T18:00:00Z",
+                   "last_ok": "2026-12-13T17:30:00Z"}
+        self.assertIsNone(fa.decide(failing, "failed", "HTTP 403", 0,
+                                    t0 + timedelta(hours=6)))
+        daily = fa.decide(failing, "failed", "HTTP 403", 0,
+                          t0 + timedelta(hours=25))
+        self.assertIn("still failing after 25 hours", daily)
+
+        back = fa.decide(failing, "ok", "", 12, t0 + timedelta(hours=2))
+        self.assertIn("working again", back)
+        self.assertIn("12 new titles", back)
+        self.assertIsNone(fa.decide(ok, "ok", "", 0, t0))
+
+        # the alert text is plain English with no glyphs the report forbids
+        sys.path.insert(0, BASE_DIR)
+        import telegram_notify as tn
+        for msg in (start, daily, back):
+            self.assertEqual([c for c in msg if tn.is_glyph(c)], [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

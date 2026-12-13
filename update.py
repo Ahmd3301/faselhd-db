@@ -9,7 +9,7 @@ import tempfile
 import time
 import urllib.request
 import urllib.error
-from urllib.parse import urlparse, urlunparse, unquote
+from urllib.parse import urljoin, urlparse, urlunparse, unquote
 from datetime import datetime, timezone
 
 import parsel
@@ -28,11 +28,50 @@ SECTIONS = [
 # fd- key -> site path on fasel-hd.cam (prefix stripped)
 SITE_PATHS = {s: s[3:] if s.startswith("fd-") else s for s in SECTIONS}
 
-UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+# The site moved: fasel-hd.cam/.co now 301 to faselhd.cc, which is the
+# canonical host behind Cloudflare.
+DEFAULT_BASE_URL = "https://www.faselhd.cc"
+
+# A truncated UA (no Chrome/Safari tokens) is served a bot challenge.
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+
+# Markers of a Cloudflare interstitial. A challenge page is not an empty
+# listing: treating it as one is how 20 days of runs reported "no changes".
+CHALLENGE_MARKERS = (
+    "Just a moment",
+    "_cf_chl_opt",
+    "challenge-platform",
+    "cf-challenge",
+    "Attention Required",
+    "cf_chl_",
+)
+
+# How far down a listing one run may look, and how many clean pages in a row
+# are enough to call a section unchanged. The listing is not append-only: a
+# re-upload moves an old title back to the top, so "stop at the first slug we
+# know" silently cuts off everything newer below it.
+MAX_SCAN_PAGES = 6
+STOP_AFTER_CLEAN = 2
+
+
+class PageBlocked(Exception):
+    """The site answered with a bot challenge instead of the listing."""
+
+
+class PageShapeChanged(Exception):
+    """The page came back without the listing container we parse."""
 
 
 def eprint(*args, **kwargs):
     print(*args, **kwargs, flush=True)
+
+
+def looks_like_challenge(status, body):
+    """True when this response is a bot challenge, not the real page."""
+    if status in (403, 503):
+        return True
+    return any(marker in (body or "") for marker in CHALLENGE_MARKERS)
 
 
 def load_db(section):
@@ -62,9 +101,14 @@ def save_delta(section, items):
     eprint(f"  delta {len(items)} items -> {path}")
 
 
-def _normalize_link(url):
-    parsed = urlparse(url)
-    return urlunparse(parsed._replace(netloc="www.fasel-hd.cam"))
+def _normalize_link(url, base_url=None):
+    """Absolute link on the configured host, so the data does not depend on
+    whichever mirror the listing happened to print."""
+    base = (base_url or DEFAULT_BASE_URL).rstrip("/") + "/"
+    absolute = urljoin(base, (url or "").strip())
+    parsed = urlparse(absolute)
+    host = urlparse(base).netloc
+    return urlunparse(parsed._replace(scheme="https", netloc=host))
 
 
 def _extract_slug(url):
@@ -77,32 +121,24 @@ def site_path(section):
     return SITE_PATHS.get(section, section)
 
 
-def fetch_page(section, page_num, base_url, retries=5):
-    """Fetch one page via HTTP with exponential-backoff retry on 429."""
-    url = f"{base_url}/{site_path(section)}/page/{page_num}"
-    for attempt in range(1, retries + 1):
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": UA})
-            resp = urllib.request.urlopen(req, timeout=30)
-            html = resp.read().decode("utf-8", errors="replace")
-            break
-        except urllib.error.HTTPError as e:
-            if e.code == 429:
-                wait = 2 ** attempt
-                eprint(f"  [429] {section} p{page_num} rate limited, "
-                       f"retry {attempt}/{retries} (wait {wait}s)")
-                time.sleep(wait)
-                continue
-            return []
-        except Exception:
-            return []
-    else:
-        eprint(f"  [429] {section} p{page_num} exhausted retries")
-        return []
+# When set (--pages-dir), pages come from files a real browser session saved.
+PAGES_DIR = None
 
+
+def parse_listing(html, section, base_url=None):
+    """Parse one listing page into items. The single place that knows the shape.
+
+    Works on a full page or on just the #postList container, so a page saved
+    from a real browser session parses exactly like a page fetched by urllib.
+    Raises PageShapeChanged when the listing container is missing.
+    """
     sel = parsel.Selector(text=html)
+    containers = sel.css("#postList .postDiv")
+    if not containers:
+        raise PageShapeChanged(f"no #postList .postDiv in the {section} page")
+
     items = []
-    for container in sel.css("#postList .postDiv"):
+    for container in containers:
         anchor = container.css("a")
         if not anchor:
             continue
@@ -114,7 +150,7 @@ def fetch_page(section, page_num, base_url, retries=5):
         link = anchor.attrib.get("href", "")
         if not name or not img_url or not link:
             continue
-        norm_link = _normalize_link(link.strip())
+        norm_link = _normalize_link(link, base_url)
         items.append({
             "section_key": section,
             "rank": 0,
@@ -124,6 +160,60 @@ def fetch_page(section, page_num, base_url, retries=5):
             "link": norm_link,
         })
     return items
+
+
+def fetch_page(section, page_num, base_url, retries=5, cookie_header=None, ua=None):
+    """Fetch one listing page, or raise.
+
+    A challenge, a shape change and a network error are all raised: only a
+    page with no listing container at all (end of pagination) comes back empty.
+
+    With PAGES_DIR set (--pages-dir) the page comes from a file a real browser
+    session saved, and a missing file means "not fetched that deep", which ends
+    the walk the same way the last page of a listing does.
+    """
+    if PAGES_DIR:
+        path = os.path.join(PAGES_DIR, site_path(section), f"page-{page_num}.html")
+        if not os.path.exists(path):
+            return []
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            return parse_listing(f.read(), section, base_url)
+
+    url = f"{base_url}/{site_path(section)}/page/{page_num}"
+    status = 0
+    html = ""
+    for attempt in range(1, retries + 1):
+        try:
+            headers = {"User-Agent": ua or UA}
+            if cookie_header:
+                headers["Cookie"] = cookie_header
+            req = urllib.request.Request(url, headers=headers)
+            resp = urllib.request.urlopen(req, timeout=30)
+            status = resp.status
+            html = resp.read().decode("utf-8", errors="replace")
+            break
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", errors="replace") if e.fp else ""
+            if e.code == 429:
+                wait = 2 ** attempt
+                eprint(f"  [429] {section} p{page_num} rate limited, "
+                       f"retry {attempt}/{retries} (wait {wait}s)")
+                time.sleep(wait)
+                continue
+            if e.code == 404:
+                return []
+            if looks_like_challenge(e.code, body):
+                raise PageBlocked(f"HTTP {e.code} bot challenge on {url}")
+            raise PageShapeChanged(f"HTTP {e.code} on {url}")
+        except urllib.error.URLError as e:
+            raise PageShapeChanged(f"network error on {url}: {e.reason}")
+    else:
+        raise PageBlocked(f"HTTP 429 never cleared on {url}")
+
+    if looks_like_challenge(status, html):
+        raise PageBlocked(f"HTTP {status} bot challenge on {url}")
+
+    return parse_listing(html, section, base_url)
 
 
 def _run_spider(spider_name, section, max_pages, base_url, extra_settings=None):
@@ -178,12 +268,21 @@ def _run_full_scrape(section, base_url):
     return len(items)
 
 
-def update_section(section, base_url, dry_run):
+def update_section(section, base_url, dry_run, cookie_header=None, ua=None):
+    if PAGES_DIR and not os.path.exists(
+            os.path.join(PAGES_DIR, site_path(section), "page-1.html")):
+        return {"section": section, "status": "error",
+                "reason": "no page saved for this section "
+                          "(the browser fetch was blocked or failed)"}
     db = load_db(section)
 
     if db is None or not db.get("items"):
         if dry_run:
-            items = fetch_page(section, 1, base_url)
+            try:
+                items = fetch_page(section, 1, base_url,
+                                   cookie_header=cookie_header, ua=ua)
+            except (PageBlocked, PageShapeChanged) as e:
+                return {"section": section, "status": "error", "reason": str(e)}
             return {"section": section, "status": "full_scrape_needed", "new_count": len(items)}
         count = _run_full_scrape(section, base_url)
         fresh = load_db(section)
@@ -193,33 +292,35 @@ def update_section(section, base_url, dry_run):
 
     db_slugs = {item["slug"] for item in db["items"]}
     all_new_items = []
+    seen = set()
     page = 1
-    max_pages = 100
 
-    while page <= max_pages:
-        items = fetch_page(section, page, base_url)
-
-        if not items:
-            break
-
-        page_new = []
-        for item in items:
-            if item["slug"] in db_slugs:
+    try:
+        while page <= MAX_SCAN_PAGES:
+            items = fetch_page(section, page, base_url,
+                               cookie_header=cookie_header, ua=ua)
+            if not items:
                 break
-            page_new.append(item)
 
-        all_new_items.extend(page_new)
+            for item in items:
+                if item["slug"] in db_slugs or item["slug"] in seen:
+                    continue
+                seen.add(item["slug"])
+                all_new_items.append(item)
 
-        if page_new:
-            if len(page_new) < len(items):
+            # Nothing new in the top pages: the section is unchanged, and there
+            # is no reason to walk further. Once anything is new, walk the whole
+            # window, because a re-upload can push a new title below an old one.
+            # With saved pages the walk costs nothing, so it always runs to the
+            # deepest page the browser saved: a hole below the top two pages is
+            # exactly what the early stop would hide.
+            if not PAGES_DIR and not all_new_items and page >= STOP_AFTER_CLEAN:
                 break
-            if len(items) < 24:
-                break
-        else:
-            break
 
-        page += 1
-        time.sleep(1)
+            page += 1
+            time.sleep(1)
+    except (PageBlocked, PageShapeChanged) as e:
+        return {"section": section, "status": "error", "reason": str(e)}
 
     if not all_new_items:
         return {"section": section, "status": "no_changes"}
@@ -265,6 +366,10 @@ def write_log(results, elapsed):
         elif r["status"] == "full_scrape_needed":
             lines.append(f"[{sec:15s}] full scrape needed (~{r['new_count']} items)")
             total_new += r["new_count"]
+        elif r["status"] == "error":
+            # "FAILED:" is the token the report reads. Without it a blocked
+            # scrape looks like a quiet run and nobody hears about it.
+            lines.append(f"[{sec:15s}] FAILED: {r.get('reason', 'unknown error')}")
         else:
             lines.append(f"[{sec:15s}] ERROR: {r.get('reason', 'unknown')}")
 
@@ -279,21 +384,49 @@ def write_log(results, elapsed):
     return changed_sections
 
 
+def _cf_session(base_url):
+    """Optional Cloudflare clearance, off unless FASELHD_CF=1.
+
+    The bypass needs a real browser (patchright) on an egress Cloudflare will
+    clear. When it is not available the scrape still runs plain, and a
+    challenge then surfaces as a FAILED section instead of a silent skip.
+    """
+    if os.environ.get("FASELHD_CF", "").strip() not in ("1", "true", "yes"):
+        return None
+    try:
+        import cf_bypass
+        return cf_bypass.get_session(base_url)
+    except Exception as e:  # noqa: BLE001
+        eprint(f"  [cf] bypass unavailable: {e}")
+        return None
+
+
 def main():
     parser = argparse.ArgumentParser(description="FaselHD Phase 2 — Auto-Update")
     parser.add_argument("--section", type=str, default=None, help="Single section only")
     parser.add_argument("--base-url", type=str, default=None, help="Override base URL (for testing)")
     parser.add_argument("--dry-run", action="store_true", help="Scrape and compare only, no writes")
     parser.add_argument("--root", type=str, default=None, help="Output root dir (default: output/FaselHD)")
+    parser.add_argument("--pages-dir", type=str, default=None,
+                        help="Read saved listing pages from DIR/<site-path>/page-N.html "
+                             "instead of the network (a real browser session fills it)")
+
     args = parser.parse_args()
 
-    global OUTPUT_DIR, DELTA_DIR
+    global OUTPUT_DIR, DELTA_DIR, PAGES_DIR
+    if args.pages_dir:
+        PAGES_DIR = args.pages_dir if os.path.isabs(args.pages_dir) \
+            else os.path.join(BASE_DIR, args.pages_dir)
     if args.root:
         OUTPUT_DIR = args.root if os.path.isabs(args.root) else os.path.join(BASE_DIR, args.root)
         DELTA_DIR = os.path.join(OUTPUT_DIR, ".delta")
 
-    base_url = args.base_url or "https://www.fasel-hd.cam"
+    base_url = args.base_url or DEFAULT_BASE_URL
     sections = [args.section] if args.section else SECTIONS
+
+    session = _cf_session(base_url)
+    cookie_header = session.get("cookie") if session else None
+    session_ua = session.get("user_agent") if session else None
 
     start = time.time()
     results = []
@@ -301,12 +434,15 @@ def main():
     for i, sec in enumerate(sections):
         if i > 0:
             time.sleep(random.uniform(3, 6))
-        r = update_section(sec, base_url=base_url, dry_run=args.dry_run)
+        r = update_section(sec, base_url=base_url, dry_run=args.dry_run,
+                           cookie_header=cookie_header, ua=session_ua)
         results.append(r)
         status_icon = {"updated": "+", "no_changes": "=", "full_scrape": "*",
                        "full_scrape_needed": "?", "error": "!"}.get(r["status"], "?")
         extra = f"+{r['new_count']}" if r.get("new_count") else ""
         eprint(f"  [{status_icon}] {sec:15s} {r['status']:20s} {extra}")
+        if r["status"] == "error":
+            eprint(f"      {r.get('reason', '')}")
 
     elapsed = time.time() - start
 

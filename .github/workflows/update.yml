@@ -26,12 +26,13 @@ jobs:
       # Each scraper gets an id so the report can name a step that died
       # before it wrote a block: a crashed scraper used to mean no message
       # at all, which is the one failure mode a report must not have.
-      - id: faselhd
-        run: python update.py
-        env:
-          GIT_USER_EMAIL: ${{ secrets.GIT_USER_EMAIL }}
-          GIT_USER_NAME:  ${{ secrets.GIT_USER_NAME }}
-
+      #
+      # FaselHD is not scraped here. faselhd.cc sits behind a Cloudflare
+      # challenge that no datacenter client clears, so the step could only
+      # ever write FAILED. Its sections are refreshed from a real browser
+      # session on our side (update.py --pages-dir) and committed to the data
+      # files; the report still carries FaselHD as a row, read from the last
+      # block that side wrote.
       - id: topcinma
         run: python topcinma_update.py
         env:
@@ -68,7 +69,7 @@ jobs:
           GIT_USER_EMAIL: ${{ secrets.GIT_USER_EMAIL }}
           GIT_USER_NAME:  ${{ secrets.GIT_USER_NAME }}
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
-          REPORT_FAILED_STEPS: ${{ steps.faselhd.outcome == 'failure' && 'faselhd ' || '' }}${{ steps.topcinma.outcome == 'failure' && 'topcinma ' || '' }}${{ steps.ostora.outcome == 'failure' && 'ostora ' || '' }}${{ steps.krmzy.outcome == 'failure' && 'krmzy ' || '' }}
+          REPORT_FAILED_STEPS: ${{ steps.topcinma.outcome == 'failure' && 'topcinma ' || '' }}${{ steps.ostora.outcome == 'failure' && 'ostora ' || '' }}${{ steps.krmzy.outcome == 'failure' && 'krmzy ' || '' }}
 
       - name: Show summary
         if: always()
