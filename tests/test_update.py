@@ -494,6 +494,23 @@ class TestPhase2(unittest.TestCase):
         self.assertEqual([tn.plain_text(c["text"]) for c in table["cells"][0]],
                          ["Site", "Status", "New"])
         self.assertEqual(len(table["cells"]), 1 + len(tn.SOURCES))
+        # row 0 is the header and the only header row: he tried marking data
+        # rows as headers for the darker fill and rejected it
+        self.assertEqual([bool(c.get("is_header")) for c in table["cells"][0]],
+                         [True, True, True])
+        for row in table["cells"][1:]:
+            self.assertEqual([bool(c.get("is_header")) for c in row],
+                             [False, False, False])
+            self.assertNotIn("is_header", json.dumps(row))
+        # Site left, Status center, New right
+        self.assertEqual([c.get("align") for c in table["cells"][0]],
+                         [None, "center", "right"])
+        for row in table["cells"][1:]:
+            self.assertEqual([c.get("align") for c in row], [None, "center", "right"])
+        # the preview centres Status and never invents a fourth column
+        preview = tn.render_rich_preview(payload)
+        self.assertIn("Status", preview)
+        self.assertNotIn("<- header row", preview)
         self.assertEqual(tn.glyph_violations(payload), [])
         # no collapsed details block, no skipped slugs in the message
         self.assertFalse(any(b["type"] == "details" for b in payload["blocks"]))
@@ -697,6 +714,31 @@ class TestPhase2(unittest.TestCase):
         clean_text = tn.build_digest_text(clean)
         self.assertEqual(len(clean_text.split("\n")), 2)
         self.assertIn("Clean day: 48 runs, nothing new, no failures.", clean_text)
+
+    # ----------------------------------------------------------------
+    # TEST 26: the preview shows quotations and flags stray header rows
+    # ----------------------------------------------------------------
+    def test_26_preview_quotations_and_headers(self):
+        sys.path.insert(0, BASE_DIR)
+        import telegram_notify as tn
+        payload = {"blocks": [
+            {"type": "paragraph", "text": "lead"},
+            {"type": "blockquote", "blocks": [{"type": "paragraph", "text": "quoted row"}]},
+            {"type": "table", "cells": [
+                [{"text": "Site", "is_header": True}, {"text": "New", "is_header": True}],
+                [{"text": "FaselHD", "is_header": True}, {"text": "3"}],
+                [{"text": "TopCinma"}, {"text": "-"}],
+            ]},
+        ]}
+        preview = tn.render_rich_preview(payload)
+        self.assertIn("> quoted row", preview)
+        # a data row carrying is_header is a mistake, and the preview says so
+        self.assertIn("<- header row", preview)
+        clean = {"blocks": [{"type": "table", "cells": [
+            [{"text": "Site", "is_header": True}],
+            [{"text": "FaselHD"}],
+        ]}]}
+        self.assertNotIn("<- header row", tn.render_rich_preview(clean))
 
     # ----------------------------------------------------------------
     # TEST 25: plain-text rules: no glyphs, ASCII chrome, escaped, bounded

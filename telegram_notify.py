@@ -481,15 +481,27 @@ def _others_line(infos, failed):
 
 
 def _table_rows(infos):
-    header = [{"text": [_bold(name)], "is_header": True} for name in TABLE_COLUMNS]
-    header[2]["align"] = "right"
+    """Row 0 is the header and the only header row.
+
+    He tested marking alternating data rows as header cells to borrow the
+    darker fill and rejected it, so is_header must never appear on a data row
+    again: the banding comes from is_striped alone. Columns are fixed at
+    Site (left) / Status (center) / New (right, numeric); anything else, such
+    as a last-updated stamp or a total, belongs in the footer line under the
+    table, never in a fourth column.
+    """
+    header = [
+        {"text": [_bold("Site")], "is_header": True},
+        {"text": [_bold("Status")], "is_header": True, "align": "center"},
+        {"text": [_bold("New")], "is_header": True, "align": "right"},
+    ]
     rows = [header]
     for src in SOURCES:
         info = infos.get(src["tag"])
         new_count = (info or {}).get("total_new", 0)
         rows.append([
             {"text": src["label"]},
-            {"text": STATUS_CELL[status_key(info)]},
+            {"text": STATUS_CELL[status_key(info)], "align": "center"},
             {"text": str(new_count) if new_count else "-", "align": "right"},
         ])
     return rows
@@ -1113,14 +1125,34 @@ def render_rich_preview(payload):
                         value = row[i] if i < len(row) else ""
                         align = (block["cells"][r][i].get("align")
                                  if i < len(block["cells"][r]) else None)
-                        cells.append(value.rjust(widths[i]) if align == "right"
-                                     else value.ljust(widths[i]))
-                    lines.append(indent + "  ".join(cells).rstrip())
+                        if align == "right":
+                            cells.append(value.rjust(widths[i]))
+                        elif align == "center":
+                            cells.append(value.center(widths[i]))
+                        else:
+                            cells.append(value.ljust(widths[i]))
+                    line = indent + "  ".join(cells).rstrip()
                     if r == 0:
+                        lines.append(line)
                         lines.append(indent + "  ".join("-" * w for w in widths))
+                        continue
+                    # a data row marked as a header is a mistake we want to see
+                    if any(cell.get("is_header")
+                           for cell in (block["cells"][r] if r < len(block["cells"]) else [])):
+                        line += "   <- header row"
+                    lines.append(line)
                 caption = block.get("caption")
                 if caption:
                     lines.append(indent + plain_text(caption))
+            elif kind in ("blockquote", "expandable_blockquote", "pullquote"):
+                inner = block.get("blocks") or []
+                if inner:
+                    walk(inner, indent + "> ")
+                elif block.get("text"):
+                    lines.append(indent + "> " + plain_text(block.get("text", "")))
+                credit = block.get("credit")
+                if credit:
+                    lines.append(indent + "> " + plain_text(credit))
             elif kind == "details":
                 state = "expanded" if block.get("is_open") else "collapsed"
                 lines.append(indent + f"> {plain_text(block.get('summary', ''))} "
