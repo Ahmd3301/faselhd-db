@@ -515,11 +515,12 @@ class TestPhase2(unittest.TestCase):
             self.assertEqual([bool(c.get("is_header")) for c in row],
                              [False, False, False])
             self.assertNotIn("is_header", json.dumps(row))
-        # Site left, Status center, New right
+        # every cell centred, header and data alike
         self.assertEqual([c.get("align") for c in table["cells"][0]],
-                         [None, "center", "right"])
+                         ["center", "center", "center"])
         for row in table["cells"][1:]:
-            self.assertEqual([c.get("align") for c in row], [None, "center", "right"])
+            self.assertEqual([c.get("align") for c in row],
+                             ["center", "center", "center"])
         # the preview centres Status and never invents a fourth column
         preview = tn.render_rich_preview(payload)
         self.assertIn("Status", preview)

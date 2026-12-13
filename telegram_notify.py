@@ -518,23 +518,20 @@ def _table_rows(infos):
     He tested marking alternating data rows as header cells to borrow the
     darker fill and rejected it, so is_header must never appear on a data row
     again: the banding comes from is_striped alone. Columns are fixed at
-    Site (left) / Status (center) / New (right, numeric); anything else, such
-    as a last-updated stamp or a total, belongs in the footer line under the
-    table, never in a fourth column.
+    every cell centred (his instruction: nothing left, nothing right);
+    anything else, such as a last-updated stamp or a total, belongs in the
+    footer line under the table, never in a fourth column.
     """
-    header = [
-        {"text": [_bold("Site")], "is_header": True},
-        {"text": [_bold("Status")], "is_header": True, "align": "center"},
-        {"text": [_bold("New")], "is_header": True, "align": "right"},
-    ]
+    header = [{"text": [_bold(name)], "is_header": True, "align": "center"}
+              for name in ("Site", "Status", "New")]
     rows = [header]
     for src in SOURCES:
         info = infos.get(src["tag"])
         new_count = (info or {}).get("total_new", 0)
         rows.append([
-            {"text": src["label"]},
+            {"text": src["label"], "align": "center"},
             {"text": STATUS_CELL[status_key(info)], "align": "center"},
-            {"text": str(new_count) if new_count else "-", "align": "right"},
+            {"text": str(new_count) if new_count else "-", "align": "center"},
         ])
     return rows
 
