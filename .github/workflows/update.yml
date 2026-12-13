@@ -2,6 +2,11 @@ name: Auto Update FaselHD Database
 
 on:
   workflow_dispatch:
+    inputs:
+      digest_dispatch:
+        description: 'Digest trigger: auto (default) or force, to prove the dispatch works'
+        required: false
+        default: auto
 
 permissions:
   contents: write
@@ -68,7 +73,7 @@ jobs:
       # harmless.
       - name: Dispatch the daily digest if it has not run today
         if: github.event_name == 'workflow_dispatch'
-        run: python scripts/dispatch_digest.py
+        run: python scripts/dispatch_digest.py ${{ github.event.inputs.digest_dispatch == 'force' && '--force' || '' }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
