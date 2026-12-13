@@ -311,7 +311,10 @@ def update_section(section, base_url, dry_run, cookie_header=None, ua=None):
             # Nothing new in the top pages: the section is unchanged, and there
             # is no reason to walk further. Once anything is new, walk the whole
             # window, because a re-upload can push a new title below an old one.
-            if not all_new_items and page >= STOP_AFTER_CLEAN:
+            # With saved pages the walk costs nothing, so it always runs to the
+            # deepest page the browser saved: a hole below the top two pages is
+            # exactly what the early stop would hide.
+            if not PAGES_DIR and not all_new_items and page >= STOP_AFTER_CLEAN:
                 break
 
             page += 1
