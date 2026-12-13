@@ -1,0 +1,35 @@
+name: Daily Report Digest
+
+# One message a day at 21:00 Cairo. Cairo is UTC+2 in winter and UTC+3 in
+# summer, so in summer this lands at 22:00 local; GitHub cron has no timezone.
+# The digest reads report_state.json from the `report-state` branch, which the
+# update workflow writes on every run, quiet ones included.
+
+on:
+  schedule:
+    - cron: "0 19 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Send the daily digest
+        run: python telegram_notify.py --digest
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID:  ${{ secrets.TELEGRAM_CHAT_ID }}
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}

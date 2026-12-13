@@ -23,38 +23,55 @@ jobs:
 
       - run: pip install -r requirements.txt
 
-      - run: python update.py
+      # Each scraper gets an id so the report can name a step that died
+      # before it wrote a block: a crashed scraper used to mean no message
+      # at all, which is the one failure mode a report must not have.
+      - id: faselhd
+        run: python update.py
         env:
           GIT_USER_EMAIL: ${{ secrets.GIT_USER_EMAIL }}
           GIT_USER_NAME:  ${{ secrets.GIT_USER_NAME }}
 
-      - run: python topcinma_update.py
+      - id: topcinma
+        run: python topcinma_update.py
         env:
           GIT_USER_EMAIL: ${{ secrets.GIT_USER_EMAIL }}
           GIT_USER_NAME:  ${{ secrets.GIT_USER_NAME }}
 
-      - run: python ostora_update.py
+      - id: ostora
+        run: python ostora_update.py
         env:
           GIT_USER_EMAIL: ${{ secrets.GIT_USER_EMAIL }}
           GIT_USER_NAME:  ${{ secrets.GIT_USER_NAME }}
 
-      - run: python krmzy_update.py
+      - id: krmzy
+        run: python krmzy_update.py
         env:
           GIT_USER_EMAIL: ${{ secrets.GIT_USER_EMAIL }}
           GIT_USER_NAME:  ${{ secrets.GIT_USER_NAME }}
 
+      # --keep-delta: the report reads this run's new item titles from
+      # output/*/.delta, which this step would otherwise delete before the
+      # notify step runs. The runner is ephemeral, so the files are not left
+      # behind anywhere.
       - name: Push new items to Supabase (single-request batches)
-        run: python supabase_push.py
+        run: python supabase_push.py --keep-delta
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
 
+      # always(): a failed scraper or a failed Supabase push must still be
+      # reported. The script decides whether this run deserves a message;
+      # a quiet run sends nothing and only updates the state file.
       - name: Send Telegram notification
+        if: always()
         run: python telegram_notify.py
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID:  ${{ secrets.TELEGRAM_CHAT_ID }}
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
+          REPORT_FAILED_STEPS: ${{ steps.faselhd.outcome == 'failure' && 'faselhd ' || '' }}${{ steps.topcinma.outcome == 'failure' && 'topcinma ' || '' }}${{ steps.ostora.outcome == 'failure' && 'ostora ' || '' }}${{ steps.krmzy.outcome == 'failure' && 'krmzy ' || '' }}
 
       - name: Show summary
+        if: always()
         run: cat update_log.txt || echo "No log file"

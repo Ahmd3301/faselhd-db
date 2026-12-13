@@ -1,9 +1,15 @@
 """Send the auto-update report (FaselHD + TopCinma + Ostora + Krmzy) to Telegram.
 
+A run sends nothing unless it has something to say, and the shape follows
+what happened (see "Report shapes" below): a quiet run is silent and only
+records state, a run with new items lists them, a run with one failure leads
+with it, and a run where several sites are in different states gets the
+table. `--digest` sends the one daily summary instead of a per-run message.
+
 Two renderers share the same parsed blocks:
 
-* rich   - sendRichMessage with an explicit blocks payload (native table).
-           Default. Set TELEGRAM_REPORT_FORMAT=plain or pass --plain to go back.
+* rich   - sendRichMessage with an explicit blocks payload. Default. Set
+           TELEGRAM_REPORT_FORMAT=plain or pass --plain to go back.
 * plain  - the original HTML sendMessage report (build_message), kept as the
            revert path and used automatically if the rich send fails.
 """
@@ -14,6 +20,8 @@ import sys
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
+
+import report_state
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOG_PATH = os.path.join(BASE_DIR, "update_log.txt")
@@ -215,16 +223,6 @@ STATUS_CELL = {
 STATUS_LEGEND = "NONE = no data for this site"
 
 
-def format_date_short(iso_str):
-    """'2026-12-13T13:01:05Z' -> 'Sun, 13 Dec 2026 · 1:01 PM UTC'."""
-    try:
-        dt = datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
-        clock = dt.strftime("%I:%M %p").lstrip("0")
-        return f"{dt.strftime('%a, %d %b %Y')}, {clock} UTC"
-    except Exception:
-        return iso_str
-
-
 def status_key(info):
     if info is None:
         return "nodata"
@@ -233,19 +231,6 @@ def status_key(info):
     if info.get("total_new", 0) > 0:
         return "new"
     return "ok"
-
-
-def duration_seconds(value):
-    m = re.match(r"(\d+)\s*s$", str(value or "").strip())
-    return int(m.group(1)) if m else 0
-
-
-def format_total_duration(seconds):
-    if seconds <= 0:
-        return ""
-    if seconds < 60:
-        return f"{seconds}s"
-    return f"{seconds // 60}m {seconds % 60:02d}s"
 
 
 def github_run_url():
@@ -298,60 +283,209 @@ def plain_text(rich):
     return ""
 
 
-def build_rich_message(run_num, blocks, next_minutes=NEXT_REPORT_MINUTES, run_url=""):
-    """Build the InputRichMessage payload for sendRichMessage (blocks mode)."""
-    infos = {s["tag"]: blocks.get(s["tag"]) for s in SOURCES}
-    run_time = next((infos[s["tag"]].get("run_time") for s in SOURCES
-                     if infos[s["tag"]]), None) or \
+# ---------------------------------------------------------------------------
+# Report shapes
+# ---------------------------------------------------------------------------
+# A run is silent unless it has something to say, and the shape follows what
+# happened:
+#   silent   nothing new, nothing failed -> no message at all (the point of
+#            the whole change: 48 identical messages a day trained the eye to
+#            skip them)
+#   new      new items, no failure -> time and count, per-site counts, titles
+#   failure  one site failed -> the failure leads, new items follow underneath
+#   table    several sites in different states (two or more failures, or a
+#            failure next to new items on two or more sites)
+# The daily digest (--digest) replaces the quiet runs with one message a day.
+
+TITLE_CAP = 10          # a phone shows about a dozen lines before scrolling
+# Columns follow the design he approved: the Time column was dropped ("37s
+# against 44s is not a number you can act on, it belongs in the log") and the
+# skipped count moved into the collapsed details block.
+TABLE_COLUMNS = ("Site", "Status", "New")
+STATUS_WORDS = {"ok": "ok", "new": "new items", "failed": "failed",
+                "nodata": "no data"}
+DIGEST_TIME = "21:00 Cairo (19:00 UTC)"
+
+# Characters that count as a glyph rather than text: emoji, flags, dingbats,
+# arrows, and the punctuation block that holds en/em dashes and bullets.
+GLYPH_RANGES = ((0x1F000, 0x1FAFF), (0x1F1E6, 0x1F1FF), (0x2600, 0x27BF),
+                (0x2B00, 0x2BFF), (0xFE00, 0xFE0F), (0x2190, 0x21FF),
+                (0x2000, 0x206F))
+
+DELTA_ROOT = {"faselhd": "FaselHD", "topcinma": "TopCinma",
+              "ostora": "Ostora", "krmzy": "Krmzy"}
+
+
+def is_glyph(ch):
+    code = ord(ch)
+    return any(lo <= code <= hi for lo, hi in GLYPH_RANGES)
+
+
+def strip_glyphs(text):
+    """Drop emoji and symbol glyphs from a scraped title, keep the words.
+
+    Titles are the one place real data enters the message and most of them are
+    Arabic, so this only removes glyph characters, never letters.
+    """
+    cleaned = "".join(" " if is_glyph(ch) else ch for ch in str(text))
+    return " ".join(cleaned.split())
+
+
+def glyph_violations(payload):
+    """Every string in the payload that still carries a glyph character."""
+    return [text for text in iter_strings(payload) if any(is_glyph(c) for c in text)]
+
+
+def format_clock(iso_str):
+    """'2026-12-13T13:31:09Z' -> '13:31 UTC'. The header is the time: nobody
+    tracks a report number, and the time is what says which run this is."""
+    try:
+        dt = datetime.fromisoformat(str(iso_str).replace("Z", "+00:00"))
+        return f"{dt.strftime('%H:%M')} UTC"
+    except Exception:
+        return str(iso_str)
+
+
+def format_day(day_str):
+    """'2026-12-13' -> 'Sun, 13 Dec 2026'."""
+    try:
+        return datetime.strptime(str(day_str), "%Y-%m-%d").strftime("%a, %d %b %Y")
+    except Exception:
+        return str(day_str)
+
+
+def _plural(count, word):
+    return f"{count} {word}" + ("" if count == 1 else "s")
+
+
+def _ordinal(number):
+    if 10 <= number % 100 <= 20:
+        suffix = "th"
+    else:
+        suffix = {1: "st", 2: "nd", 3: "rd"}.get(number % 10, "th")
+    return f"{number}{suffix}"
+
+
+def _label(tag):
+    for src in SOURCES:
+        if src["tag"] == tag:
+            return src["label"]
+    return tag
+
+
+def _run_time(infos):
+    return next((infos[s["tag"]].get("run_time") for s in SOURCES
+                 if infos.get(s["tag"])), None) or \
         datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    total_new = sum((infos[s["tag"]] or {}).get("total_new", 0) for s in SOURCES)
-    failed = [s["label"] for s in SOURCES if (infos[s["tag"]] or {}).get("failed")]
-    updated_sections = sum(_updated_sections(infos[s["tag"]]) for s in SOURCES)
-    skipped_sections = sum(len((infos[s["tag"]] or {}).get("skipped") or [])
-                           for s in SOURCES)
-    total_seconds = sum(duration_seconds((infos[s["tag"]] or {}).get("duration"))
-                        for s in SOURCES)
 
-    # Header, two plain lines: report number and time, then the counts.
-    # Words only - no emoji and no glyphs standing in for words.
-    stamp = f"Auto Update Report #{run_num} - {format_date_short(run_time)}"
-    if total_new or failed:
-        headline = f"{total_new} new, {len(SOURCES)} sites"
-        if updated_sections:
-            headline += f", {updated_sections} sections updated"
-        if failed:
-            headline += f", {len(failed)} failed"
-    else:
-        headline = f"{total_new} new, {len(SOURCES)} sites, all up to date"
+def _failed_tags(infos):
+    return [s["tag"] for s in SOURCES if status_key(infos.get(s["tag"])) == "failed"]
 
-    # One row per site, five columns. No slug lists here.
-    header = [
-        {"text": [_bold("Site")], "is_header": True},
-        {"text": [_bold("Status")], "is_header": True},
-        {"text": [_bold("New")], "is_header": True, "align": "right"},
-        {"text": [_bold("Time")], "is_header": True, "align": "right"},
-        {"text": [_bold("Skipped")], "is_header": True, "align": "right"},
-    ]
-    rows = [header]
+
+def _new_tags(infos):
+    return [s["tag"] for s in SOURCES
+            if (infos.get(s["tag"]) or {}).get("total_new", 0) > 0]
+
+
+def _total_new(infos):
+    return sum((infos.get(s["tag"]) or {}).get("total_new", 0) for s in SOURCES)
+
+
+def decide(infos):
+    """Which shape this run gets: silent, new, failure or table."""
+    failed = _failed_tags(infos)
+    news = _new_tags(infos)
+    if not failed and not news:
+        return "silent"
+    if failed and len(failed) == 1 and len(news) <= 1:
+        return "failure"
+    if failed:
+        return "table"
+    return "new"
+
+
+def _counts_line(infos):
+    """Only the sites that gained something, one line."""
+    return " - ".join(f"{_label(tag)} {(infos[tag] or {}).get('total_new', 0)}"
+                      for tag in _new_tags(infos))
+
+
+def _title_blocks(titles, cap=TITLE_CAP):
+    """Numbered titles, capped, with the overflow counted.
+
+    Titles are the only scraped text in the message: glyphs are stripped here
+    so a stray emoji in a title cannot break the no-emoji rule.
+    """
+    cleaned = [t for t in (strip_glyphs(name) for name in titles) if t]
+    blocks = [{"type": "paragraph", "text": f"{i}. {name}"}
+              for i, name in enumerate(cleaned[:cap], 1)]
+    if len(cleaned) > cap:
+        blocks.append({"type": "paragraph",
+                       "text": f"+{len(cleaned) - cap} more"})
+    return blocks
+
+
+def _section_blocks(infos):
+    """Fallback when the .delta files are gone: show the sections that moved."""
+    out = []
     for src in SOURCES:
-        info = infos[src["tag"]]
-        new_count = (info or {}).get("total_new", 0)
-        rows.append([
-            {"text": src["label"]},
-            {"text": STATUS_CELL[status_key(info)]},
-            {"text": str(new_count) if new_count else "-", "align": "right"},
-            {"text": (info or {}).get("duration") or "-", "align": "right"},
-            {"text": str(len((info or {}).get("skipped") or [])), "align": "right"},
-        ])
+        info = infos.get(src["tag"]) or {}
+        if info.get("updated"):
+            parts = ", ".join(f"{sec} +{n}"
+                              for sec, n in sorted(info["updated"], key=lambda x: -x[1]))
+            out.append({"type": "paragraph",
+                        "text": f"{src['label']}: {parts}"})
+        elif info.get("total_new"):
+            out.append({"type": "paragraph",
+                        "text": f"{src['label']}: {info['total_new']} new "
+                                f"(sections in the run log)"})
+    return out
 
-    # Section-level detail lives behind one tap, collapsed by default.
-    detail_blocks = []
+
+def _news_blocks(infos, titles):
+    """The item list, or the section breakdown when titles are unavailable."""
+    if titles:
+        return _title_blocks(titles)
+    fallback = _section_blocks(infos)
+    return fallback or [{"type": "paragraph",
+                         "text": "Item names in the run log."}]
+
+
+def _footer(next_minutes, run_url):
+    text = [f"Next run in {next_minutes} minutes"]
+    if run_url:
+        text.append(" - ")
+        text.append({"type": "url", "text": "run log", "url": run_url})
+    return text
+
+
+def _streak_line(streak):
+    if streak <= 1:
+        return "First failure."
+    return f"{_ordinal(streak)} failure in a row."
+
+
+def _others_line(infos, failed):
+    others = [s["tag"] for s in SOURCES if s["tag"] not in failed]
+    if not others:
+        return ""
+    states = [status_key(infos.get(tag)) for tag in others]
+    if all(state == "ok" for state in states):
+        return f"The other {len(others)} are fine."
+    return "Others: " + ", ".join(
+        f"{_label(tag)} {STATUS_WORDS[status_key(infos.get(tag))]}"
+        for tag in others)
+
+
+def _detail_blocks(infos):
+    """Per-site section detail, for the collapsed details block."""
+    out = []
     for src in SOURCES:
-        info = infos[src["tag"]]
+        info = infos.get(src["tag"])
         if info is None:
-            detail_blocks.append({"type": "paragraph",
-                                  "text": [f"{src['label']} - no data yet"]})
+            out.append({"type": "paragraph",
+                        "text": f"{src['label']} - no data yet"})
             continue
         parts = []
         gained = {sec for sec, _ in (info.get("updated") or [])}
@@ -359,7 +493,7 @@ def build_rich_message(run_num, blocks, next_minutes=NEXT_REPORT_MINUTES, run_ur
             updated = sorted(info["updated"], key=lambda x: -x[1])
             parts.append("new: " + ", ".join(f"{sec} +{n}" for sec, n in updated))
         if info.get("failed"):
-            parts.append("failed: " + info["failed"][:160])
+            parts.append("failed: " + str(info["failed"])[:160])
         quiet = [sec for sec in (info.get("skipped") or []) if sec not in gained]
         if quiet:
             parts.append("skipped: " + ", ".join(quiet))
@@ -370,40 +504,209 @@ def build_rich_message(run_num, blocks, next_minutes=NEXT_REPORT_MINUTES, run_ur
                              f"{_updated_sections(info)} section(s) ({note})")
             else:
                 parts.append("nothing to report")
-        detail_blocks.append({
-            "type": "paragraph",
-            "text": [_bold(src["label"]), " - " +
-                     ("; ".join(parts) if parts else "nothing to report")],
-        })
-    bits = []
-    if skipped_sections:
-        bits.append(f"{skipped_sections} skipped")
-    if updated_sections:
-        bits.append(f"{updated_sections} updated")
-    summary = "Details - " + (", ".join(bits) + " sections" if bits
-                              else "per-site breakdown")
+        out.append({"type": "paragraph",
+                    "text": [_bold(src["label"]), " - " + "; ".join(parts)]})
+    return out
 
-    footer = [f"Next report in {next_minutes} minutes"]
+
+def _detail_summary(infos):
+    skipped = sum(len((infos.get(s["tag"]) or {}).get("skipped") or []) for s in SOURCES)
+    updated = sum(_updated_sections(infos.get(s["tag"])) for s in SOURCES)
+    bits = []
+    if skipped:
+        bits.append(f"{skipped} skipped")
+    if updated:
+        bits.append(f"{updated} updated")
+    return "Details - " + (", ".join(bits) + " sections" if bits
+                           else "per-site breakdown")
+
+
+def _table_rows(infos):
+    header = [{"text": [_bold(name)], "is_header": True} for name in TABLE_COLUMNS]
+    header[2]["align"] = "right"
+    rows = [header]
+    for src in SOURCES:
+        info = infos.get(src["tag"])
+        new_count = (info or {}).get("total_new", 0)
+        rows.append([
+            {"text": src["label"]},
+            {"text": STATUS_CELL[status_key(info)]},
+            {"text": str(new_count) if new_count else "-", "align": "right"},
+        ])
+    return rows
+
+
+def _table_block(infos):
+    """The status table. The legend only appears when a site has no data,
+    because NONE is the one word that needs explaining."""
+    block = {"type": "table", "cells": _table_rows(infos),
+             "is_striped": True, "is_compact": True}
+    if any(status_key(infos.get(src["tag"])) == "nodata" for src in SOURCES):
+        block["caption"] = STATUS_LEGEND
+    return block
+
+
+def build_new_report(infos, titles, run_url="", next_minutes=NEXT_REPORT_MINUTES):
+    """New items and no failure: the news is the first line."""
+    total = _total_new(infos)
+    blocks = [
+        {"type": "paragraph",
+         "text": [_bold(f"{format_clock(_run_time(infos))} - {_plural(total, 'new item')}")]},
+        {"type": "paragraph", "text": _counts_line(infos)},
+    ]
+    blocks.extend(_news_blocks(infos, titles))
+    blocks.append({"type": "footer", "text": _footer(next_minutes, run_url)})
+    return {"blocks": blocks, "skip_entity_detection": True}
+
+
+def build_failure_report(infos, titles, streaks, run_url="",
+                         next_minutes=NEXT_REPORT_MINUTES):
+    """One site failed: the failure leads, new items follow underneath."""
+    failed = _failed_tags(infos)
+    tag = failed[0] if failed else None
+    info = infos.get(tag) or {}
+    total = _total_new(infos)
+    blocks = [
+        {"type": "paragraph",
+         "text": [_bold(f"{format_clock(_run_time(infos))} - {_label(tag)} failed")]},
+        {"type": "paragraph",
+         "text": f"Reason: {info.get('failed') or 'no reason recorded'}"},
+        {"type": "paragraph", "text": _streak_line(int(streaks.get(tag, 1)))} ,
+    ]
+    others = _others_line(infos, failed)
+    if others:
+        blocks.append({"type": "paragraph", "text": others})
+    if total:
+        blocks.append({"type": "paragraph",
+                       "text": [_bold(_plural(total, 'new item'))]})
+        blocks.extend(_news_blocks(infos, titles))
+    blocks.append({"type": "footer", "text": _footer(next_minutes, run_url)})
+    return {"blocks": blocks, "skip_entity_detection": True}
+
+
+def build_table_report(infos, titles, streaks, run_url="",
+                       next_minutes=NEXT_REPORT_MINUTES):
+    """Several sites in different states: the table earns its place."""
+    failed = _failed_tags(infos)
+    clock = format_clock(_run_time(infos))
+    if len(failed) == 1:
+        lead = f"{clock} - {_label(failed[0])} failed"
+    else:
+        lead = f"{clock} - {len(failed)} sites failed"
+    total = _total_new(infos)
+
+    blocks = [{"type": "paragraph", "text": [_bold(lead)]}, _table_block(infos)]
+    for tag in failed:
+        reason = (infos.get(tag) or {}).get("failed") or "no reason recorded"
+        blocks.append({"type": "paragraph",
+                       "text": f"{_label(tag)}: {reason}"})
+    repeated = [(tag, int(streaks.get(tag, 0))) for tag in failed
+                if int(streaks.get(tag, 0)) > 1]
+    if repeated:
+        blocks.append({"type": "paragraph",
+                       "text": "Streaks: " + ", ".join(
+                           f"{_label(tag)} {count} in a row" for tag, count in repeated)})
+    if total:
+        blocks.append({"type": "paragraph",
+                       "text": [_bold(_plural(total, 'new item'))]})
+        blocks.extend(_news_blocks(infos, titles))
+    blocks.append({"type": "details", "summary": _detail_summary(infos),
+                   "blocks": _detail_blocks(infos), "is_open": False})
+    blocks.append({"type": "footer", "text": _footer(next_minutes, run_url)})
+    return {"blocks": blocks, "skip_entity_detection": True}
+
+
+def build_digest(state, run_url=""):
+    """One message for the day: totals, per-site, runs, failures, streak."""
+    day = (state or {}).get("day") or {}
+    date_label = format_day(day.get("date", ""))
+    runs = int(day.get("runs") or 0)
+    failed_runs = int(day.get("failed_runs") or 0)
+    total = int(day.get("new_total") or 0)
+    streak = day.get("longest_streak") or {"site": None, "count": 0}
+
+    blocks = [{"type": "heading", "size": 4, "text": f"Daily Digest - {date_label}"}]
+    if not runs:
+        blocks.append({"type": "paragraph",
+                       "text": "No runs recorded for this day."})
+        return {"blocks": blocks, "skip_entity_detection": True}
+    if not total and not failed_runs:
+        blocks.append({"type": "paragraph",
+                       "text": f"Clean day: {_plural(runs, 'run')}, nothing new, "
+                               f"no failures."})
+        return {"blocks": blocks, "skip_entity_detection": True}
+
+    blocks.append({"type": "paragraph",
+                   "text": [_bold(f"{_plural(total, 'new item')} across "
+                                  f"{_plural(runs, 'run')}")]})
+    header = [{"text": [_bold("Site")], "is_header": True},
+              {"text": [_bold("New")], "is_header": True, "align": "right"},
+              {"text": [_bold("Failed")], "is_header": True, "align": "right"}]
+    rows = [header]
+    for src in SOURCES:
+        site = day.get("per_site", {}).get(src["tag"], {})
+        new_count = int(site.get("new") or 0)
+        failed = int(site.get("failed") or 0)
+        rows.append([
+            {"text": src["label"]},
+            {"text": str(new_count) if new_count else "-", "align": "right"},
+            {"text": str(failed) if failed else "-", "align": "right"},
+        ])
+    blocks.append({"type": "table", "cells": rows, "is_striped": True,
+                   "is_compact": True})
+    tail = f"{_plural(failed_runs, 'run')} failed."
+    if int(streak.get("count") or 0) > 1 and streak.get("site"):
+        tail += (f" Longest failure streak: {streak['count']} "
+                 f"({_label(streak['site'])}).")
+    else:
+        tail += " No failure repeated."
+    blocks.append({"type": "paragraph", "text": tail})
+    footer = [f"Next digest tomorrow at {DIGEST_TIME}"]
     if run_url:
         footer.append(" - ")
-        footer.append({"type": "url", "text": "run log", "url": run_url})
+        footer.append({"type": "url", "text": "workflow", "url": run_url})
+    blocks.append({"type": "footer", "text": footer})
+    return {"blocks": blocks, "skip_entity_detection": True}
 
-    payload = {
-        "blocks": [
-            {"type": "heading", "size": 4, "text": stamp},
-            {"type": "paragraph", "text": headline},
-            {"type": "table", "cells": rows,
-             "is_striped": True, "is_compact": True,
-             "caption": STATUS_LEGEND},
-            {"type": "details", "summary": summary, "blocks": detail_blocks,
-             "is_open": False},
-            {"type": "footer", "text": footer},
-        ],
-        # Stop the server turning bare tokens into cashtags, hashtags, bot
-        # commands or bank card numbers (slugs and durations sit in cells).
-        "skip_entity_detection": True,
-    }
-    return payload
+
+def load_new_titles(base_dir=None, cap=None):
+    """Item names from this run's .delta files, in site order.
+
+    The scrapers write one delta per section that gained items; the notify
+    step reads them before anything removes them (see the --keep-delta flag
+    on the supabase_push step).
+    """
+    base_dir = base_dir or BASE_DIR
+    titles = []
+    for src in SOURCES:
+        delta_dir = os.path.join(base_dir, "output", DELTA_ROOT[src["tag"]], ".delta")
+        if not os.path.isdir(delta_dir):
+            continue
+        for name in sorted(os.listdir(delta_dir)):
+            if not name.endswith(".json"):
+                continue
+            try:
+                with open(os.path.join(delta_dir, name), encoding="utf-8") as f:
+                    data = json.load(f)
+            except Exception:
+                continue
+            for item in data.get("items") or []:
+                title = strip_glyphs(item.get("name") or item.get("title") or "")
+                if title:
+                    titles.append(title)
+    return titles[:cap] if cap else titles
+
+
+def build_report(shape, infos, titles, streaks, run_url="",
+                 next_minutes=NEXT_REPORT_MINUTES):
+    """Pick the builder for a shape (silent returns None)."""
+    if shape == "new":
+        return build_new_report(infos, titles, run_url, next_minutes)
+    if shape == "failure":
+        return build_failure_report(infos, titles, streaks, run_url, next_minutes)
+    if shape == "table":
+        return build_table_report(infos, titles, streaks, run_url, next_minutes)
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -671,58 +974,125 @@ def send_rich_message(payload):
         print(f"Telegram rich error: {e}")
         return None
 
-def main(argv=None):
-    """Send the report. --plain forces the old HTML report, --dry-run prints
-    the rendering without sending, --json adds the payload to a dry run."""
-    args = list(sys.argv[1:] if argv is None else argv)
-    fmt = "plain" if REPORT_FORMAT == "plain" else "rich"
-    if "--plain" in args:
-        fmt = "plain"
-    if "--rich" in args:
-        fmt = "rich"
-    dry_run = "--dry-run" in args
-    dump_json = "--json" in args
 
+def _mark_failed_steps(infos):
+    """A scraper step that died before writing a block still counts as failed."""
+    raw = os.environ.get("REPORT_FAILED_STEPS", "")
+    known = {src["tag"] for src in SOURCES}
+    for tag in raw.replace(",", " ").split():
+        if tag not in known:
+            continue
+        info = infos.get(tag)
+        if info is None:
+            infos[tag] = {"run_time": None, "updated": [], "skipped": [],
+                          "total_new": 0, "changed": 0, "duration": "",
+                          "failed": "scraper step failed before writing a block",
+                          "full": False}
+        elif not info.get("failed"):
+            info["failed"] = "scraper step exited non-zero"
+    return infos
+
+
+def _run_sites(infos):
+    return {src["tag"]: {"failed": status_key(infos.get(src["tag"])) == "failed",
+                         "new": int((infos.get(src["tag"]) or {}).get("total_new") or 0)}
+            for src in SOURCES}
+
+
+def run_report(dry_run=False, dump_json=False, plain=False):
+    """One scheduled run: decide, build, send (or stay silent), remember."""
     run_num = get_run_number()
     blocks = parse_blocks()
+    infos = {src["tag"]: blocks.get(src["tag"]) for src in SOURCES}
+    _mark_failed_steps(infos)
+    shape = decide(infos)
+    titles = load_new_titles()
+    run_time = _run_time(infos)
+    run_url = github_run_url()
 
-    if fmt == "plain":
-        if blocks:
-            msg = build_message(run_num, blocks)
-        else:
-            msg = (
-                f"<b>🔄 Auto Update Report #{run_num}</b>\n"
-                f"🗓 {format_date(datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'))}\n"
-                f"<b>━━━━━━━━━━━━━━</b>\n"
-                f"No update data available\n"
-                f"<b>━━━━━━━━━━━━━━</b>\n"
-                f"⏳ Next report in 30 minutes."
-            )
+    state, found = report_state.load_state(BASE_DIR)
+    state = report_state.update_state(state, {"at": run_time, "num": run_num,
+                                              "sites": _run_sites(infos)})
+    streaks = dict(state["streaks"])
+
+    if shape == "silent":
+        print("No message: nothing new and nothing failed.")
         if dry_run:
-            print(msg)
+            print("(dry run: state not written)")
             return
-        result = send_telegram(msg)
+        ok, detail = report_state.save_state(state, BASE_DIR)
+        print(f"State {'saved' if ok else 'NOT saved'}: {detail}")
+        return
+
+    payload = build_report(shape, infos, titles, streaks, run_url)
+    counters = validate_rich_message(payload)
+    print(f"shape: {shape} ({counters['blocks']} blocks, "
+          f"{counters['chars']} chars, state {'found' if found else 'fresh'})")
+
+    if dry_run:
+        print(render_rich_preview(payload))
+        if dump_json:
+            print(json.dumps({"chat_id": CHAT_ID, "rich_message": payload},
+                             ensure_ascii=False, indent=2))
+        return
+
+    if plain:
+        result = send_telegram(build_message(run_num, blocks))
     else:
-        payload = build_rich_message(run_num, blocks, run_url=github_run_url())
-        counters = validate_rich_message(payload)
-        if dry_run:
-            print(render_rich_preview(payload))
-            if dump_json:
-                print(json.dumps({"chat_id": CHAT_ID, "rich_message": payload},
-                                 ensure_ascii=False, indent=2))
-            print(f"\n[{counters['blocks']} blocks, {counters['chars']} chars, "
-                  f"validated against the Bot API schema]", file=sys.stderr)
-            return
         result = send_rich_message(payload)
         if not (result and result.get("ok")):
-            # A rich send that fails must never cost the report: fall back.
             print("Rich send failed; sending the plain-text report instead")
             result = send_telegram(build_message(run_num, blocks))
 
+    ok, detail = report_state.save_state(state, BASE_DIR)
+    print(f"State {'saved' if ok else 'NOT saved'}: {detail}")
     if result and result.get("ok"):
         print("Telegram notification sent OK")
     else:
         print(f"Telegram result: {result}")
+
+
+def run_digest(dry_run=False, dump_json=False, plain=False):
+    """The daily digest: one message for the day, from the state file."""
+    state, found = report_state.load_state(BASE_DIR)
+    payload = build_digest(state, github_run_url())
+    counters = validate_rich_message(payload)
+    print(f"digest ({counters['blocks']} blocks, {counters['chars']} chars, "
+          f"state {'found' if found else 'fresh'})")
+
+    if dry_run:
+        print(render_rich_preview(payload))
+        if dump_json:
+            print(json.dumps({"chat_id": CHAT_ID, "rich_message": payload},
+                             ensure_ascii=False, indent=2))
+        return
+
+    if plain:
+        result = send_telegram(render_rich_preview(payload))
+    else:
+        result = send_rich_message(payload)
+        if not (result and result.get("ok")):
+            result = send_telegram(render_rich_preview(payload))
+
+    if result and result.get("ok"):
+        print("Telegram digest sent OK")
+    else:
+        print(f"Telegram result: {result}")
+
+
+def main(argv=None):
+    """Per-run report by default; --digest for the daily summary.
+
+    --dry-run prints the message and sends nothing; --plain sends the old
+    HTML report instead of the rich one; --json adds the payload to a dry run.
+    """
+    args = list(sys.argv[1:] if argv is None else argv)
+    dry_run = "--dry-run" in args
+    dump_json = "--json" in args
+    plain = "--plain" in args or REPORT_FORMAT == "plain"
+    if "--digest" in args:
+        return run_digest(dry_run=dry_run, dump_json=dump_json, plain=plain)
+    return run_report(dry_run=dry_run, dump_json=dump_json, plain=plain)
 
 
 if __name__ == "__main__":

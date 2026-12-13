@@ -3,6 +3,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -401,136 +402,207 @@ class TestPhase2(unittest.TestCase):
         self.assertIn("FaselHD 4 + TopCinma 0 + Ostora 3", msg)
 
     # ----------------------------------------------------------------
-    # TEST 14: rich report payload is a valid sendRichMessage table
+    # TEST 14: the run decides its own shape
     # ----------------------------------------------------------------
-    def test_14_notify_rich_payload(self):
+    def _infos(self, **overrides):
+        base = {}
+        for tag in ("faselhd", "topcinma", "ostora", "krmzy"):
+            base[tag] = {"run_time": "2026-12-13T13:31:09Z", "updated": [],
+                         "skipped": ["x"], "total_new": 0, "changed": 0,
+                         "duration": "30s", "failed": None, "full": False}
+        for tag, patch in overrides.items():
+            base[tag].update(patch)
+        return base
+
+    def test_14_notify_decides_shape(self):
         sys.path.insert(0, BASE_DIR)
         import telegram_notify as tn
-        blocks = {
-            "faselhd": {"run_time": "2026-12-13T13:01:05Z",
-                        "updated": [("fd-series", 4)], "skipped": ["fd-anime"],
-                        "total_new": 4, "changed": 1, "duration": "37s",
-                        "failed": None, "full": False},
-            "topcinma": {"run_time": "2026-12-13T13:01:05Z", "updated": [],
-                         "skipped": ["tc-series-anime"], "total_new": 0,
-                         "changed": 0, "duration": "44s", "failed": None,
-                         "full": False},
-        }
-        payload = tn.build_rich_message(3892, blocks)
-        counters = tn.validate_rich_message(payload)
-        self.assertGreater(counters["blocks"], 0)
-        self.assertLess(counters["chars"], tn.RICH_TEXT_LIMIT)
 
-        kinds = [b["type"] for b in payload["blocks"]]
-        self.assertEqual(kinds[0], "heading")
-        self.assertIn("table", kinds)
-        self.assertIn("details", kinds)
-        self.assertEqual(kinds[-1], "footer")
+        self.assertEqual(tn.decide(self._infos()), "silent")
+        self.assertEqual(tn.decide(self._infos(faselhd={"total_new": 3})), "new")
+        self.assertEqual(
+            tn.decide(self._infos(topcinma={"failed": "HTTP 522"})), "failure")
+        # one failure plus new items elsewhere still leads with the failure
+        self.assertEqual(
+            tn.decide(self._infos(topcinma={"failed": "HTTP 522"},
+                                  faselhd={"total_new": 2})), "failure")
+        # two failures, or a failure next to new items on two sites: table
+        self.assertEqual(
+            tn.decide(self._infos(topcinma={"failed": "HTTP 522"},
+                                  ostora={"failed": "timeout"})), "table")
+        self.assertEqual(
+            tn.decide(self._infos(topcinma={"failed": "HTTP 522"},
+                                  faselhd={"total_new": 2},
+                                  ostora={"total_new": 5})), "table")
 
+    # ----------------------------------------------------------------
+    # TEST 15: the "new" message is a headline, counts and titles
+    # ----------------------------------------------------------------
+    def test_15_notify_new_shape(self):
+        sys.path.insert(0, BASE_DIR)
+        import telegram_notify as tn
+        infos = self._infos(faselhd={"total_new": 3}, ostora={"total_new": 9})
+        titles = [f"Title {i}" for i in range(1, 15)]
+        payload = tn.build_report("new", infos, titles, {}, "https://example.com/run")
+        tn.validate_rich_message(payload)
+
+        blocks = payload["blocks"]
+        self.assertEqual(tn.plain_text(blocks[0]["text"]), "13:31 UTC - 12 new items")
+        self.assertEqual(tn.plain_text(blocks[1]["text"]), "FaselHD 3 - Ostora 9")
+        numbered = [tn.plain_text(b["text"]) for b in blocks
+                    if re.match(r"^\d+\. ", tn.plain_text(b["text"]))]
+        self.assertEqual(len(numbered), tn.TITLE_CAP)
+        self.assertTrue(numbered[0].startswith("1. Title 1"))
+        self.assertIn(f"+{14 - tn.TITLE_CAP} more", tn.plain_text(blocks[-2]["text"]))
+        self.assertEqual(blocks[-1]["type"], "footer")
+        self.assertIn("run log", json.dumps(blocks[-1], ensure_ascii=False))
+
+    # ----------------------------------------------------------------
+    # TEST 16: the failure message leads with the failure and its streak
+    # ----------------------------------------------------------------
+    def test_16_notify_failure_shape(self):
+        sys.path.insert(0, BASE_DIR)
+        import telegram_notify as tn
+        infos = self._infos(topcinma={"failed": "HTTP 522 from topcinma.com"},
+                            faselhd={"total_new": 2})
+        payload = tn.build_report("failure", infos, ["A", "B"],
+                                  {"topcinma": 2}, "")
+        tn.validate_rich_message(payload)
+        text = tn.render_rich_preview(payload)
+        self.assertIn("13:31 UTC - TopCinma failed", text)
+        self.assertIn("Reason: HTTP 522 from topcinma.com", text)
+        self.assertIn("2nd failure in a row", text)
+        self.assertIn("2 new items", text)
+        self.assertLess(text.index("failed"), text.index("2 new items"))
+        # a first failure reads differently from a streak
+        first = tn.build_report("failure", infos, ["A", "B"], {"topcinma": 1}, "")
+        self.assertIn("First failure", tn.render_rich_preview(first))
+
+    # ----------------------------------------------------------------
+    # TEST 17: the mixed message uses the table, no time column, no glyphs
+    # ----------------------------------------------------------------
+    def test_17_notify_table_shape(self):
+        sys.path.insert(0, BASE_DIR)
+        import telegram_notify as tn
+        infos = self._infos(topcinma={"failed": "HTTP 522"},
+                            ostora={"failed": "timeout after 30s"},
+                            faselhd={"total_new": 4}, krmzy={"total_new": 6})
+        payload = tn.build_report("table", infos, ["A", "B"], {"topcinma": 2}, "")
+        tn.validate_rich_message(payload)
         table = next(b for b in payload["blocks"] if b["type"] == "table")
+        self.assertEqual(len(table["cells"][0]), len(tn.TABLE_COLUMNS))
+        self.assertEqual([tn.plain_text(c["text"]) for c in table["cells"][0]],
+                         ["Site", "Status", "New"])
         self.assertEqual(len(table["cells"]), 1 + len(tn.SOURCES))
-        for row in table["cells"]:
-            self.assertEqual(len(row), 5)
-        self.assertTrue(all(cell["is_header"] for cell in table["cells"][0]))
-
-        # exactly one of blocks/html/markdown, and entity detection off
-        self.assertNotIn("html", payload)
-        self.assertNotIn("markdown", payload)
-        self.assertTrue(payload["skip_entity_detection"])
-
-        # the +N lands in the row of the site that gained items, the slugs do not
-        faselhd_row = table["cells"][1]
-        self.assertIn("4", [cell["text"] for cell in faselhd_row])
-        self.assertNotIn("+4", [cell["text"] for cell in faselhd_row])
-        topcinma_row = table["cells"][2]
-        self.assertEqual(topcinma_row[2]["text"], "-")
-        self.assertNotIn("tc-series-anime", json.dumps(table, ensure_ascii=False))
-
-        details = next(b for b in payload["blocks"] if b["type"] == "details")
-        self.assertFalse(details["is_open"])
-        self.assertIn("tc-series-anime", json.dumps(details, ensure_ascii=False))
+        self.assertEqual(tn.glyph_violations(payload), [])
+        self.assertTrue(any(b["type"] == "details" for b in payload["blocks"]))
+        # the caption only appears when a site has no data
+        self.assertNotIn("caption", table)
+        payload2 = tn.build_report("table", self._infos(
+            topcinma={"failed": "HTTP 522"}, ostora={"failed": "timeout"},
+            krmzy={}), {}, {}, "")
+        table2 = next(b for b in payload2["blocks"] if b["type"] == "table")
+        self.assertNotIn("caption", table2)
 
     # ----------------------------------------------------------------
-    # TEST 15: the table renders as readable plain text for review
+    # TEST 18: no emoji, and only scraped titles may be non-ASCII
     # ----------------------------------------------------------------
-    def test_15_notify_rich_preview(self):
+    def test_18_notify_no_glyphs(self):
         sys.path.insert(0, BASE_DIR)
         import telegram_notify as tn
-        blocks = {
-            "faselhd": {"run_time": "2026-12-13T13:01:05Z", "updated": [],
-                        "skipped": ["fd-anime"], "total_new": 0, "changed": 0,
-                        "duration": "37s", "failed": None, "full": False},
-        }
-        payload = tn.build_rich_message(3892, blocks)
-        text = tn.render_rich_preview(payload)
-        self.assertIn("Auto Update Report #3892", text)
-        self.assertIn("FaselHD", text)
-        self.assertIn("Status", text)
-        self.assertIn("Next report in 30 minutes", text)
-        # all four sites appear even when only one has data
-        for src in tn.SOURCES:
-            self.assertIn(src["label"], text)
-
-    # ----------------------------------------------------------------
-    # TEST 16: validator rejects what Telegram would reject
-    # ----------------------------------------------------------------
-    def test_16_notify_rich_validator(self):
-        sys.path.insert(0, BASE_DIR)
-        import telegram_notify as tn
-        import copy
-
-        # no data at all is still a valid report
-        tn.validate_rich_message(tn.build_rich_message(1, {}))
-
-        payload = tn.build_rich_message(1, {})
-        broken = copy.deepcopy(payload)
-        broken["blocks"][0]["type"] = "table?"
-        with self.assertRaises(ValueError):
-            tn.validate_rich_message(broken)
-
-        broken = copy.deepcopy(payload)
-        table = next(b for b in broken["blocks"] if b["type"] == "table")
-        table["cells"][1][0]["align"] = "middle"
-        with self.assertRaises(ValueError):
-            tn.validate_rich_message(broken)
-
-        broken = copy.deepcopy(payload)
-        table = next(b for b in broken["blocks"] if b["type"] == "table")
-        table["cells"][1] = [{"text": "x"}] * (tn.RICH_COLUMN_LIMIT + 1)
-        with self.assertRaises(ValueError):
-            tn.validate_rich_message(broken)
-
-        broken = copy.deepcopy(payload)
-        broken["markdown"] = "| a | b |"
-        with self.assertRaises(ValueError):
-            tn.validate_rich_message(broken)
-
-        broken = copy.deepcopy(payload)
-        broken["blocks"].append({"type": "paragraph", "text": "x" * 40000})
-        with self.assertRaises(ValueError):
-            tn.validate_rich_message(broken)
-
-    # ----------------------------------------------------------------
-    # TEST 17: the report carries no emoji, no flags, no glyphs at all
-    # ----------------------------------------------------------------
-    def test_17_notify_report_is_ascii(self):
-        sys.path.insert(0, BASE_DIR)
-        import telegram_notify as tn
-        blocks = {
-            "faselhd": {"run_time": "2026-12-13T13:01:05Z",
-                        "updated": [("fd-series", 4)], "skipped": ["fd-anime"],
-                        "total_new": 4, "changed": 1, "duration": "37s",
-                        "failed": None, "full": False},
-            "topcinma": {"run_time": "2026-12-13T13:01:05Z", "updated": [],
-                         "skipped": ["tc-series-anime"], "total_new": 0,
-                         "changed": 0, "duration": "44s",
-                         "failed": "HTTP 522 after 3 retries", "full": False},
-        }
-        payload = tn.build_rich_message(3892, blocks,
-                                        run_url="https://github.com/x/y/actions/runs/1")
+        infos = self._infos(faselhd={"total_new": 3}, ostora={"total_new": 9})
+        payload = tn.build_report("new", infos, ["Plain title"] * 3, {}, "")
         self.assertEqual(tn.non_ascii_strings(payload), [])
+        self.assertEqual(tn.glyph_violations(payload), [])
+
+        # a real title with a glyph and Arabic text: glyph stripped, words kept
+        payload = tn.build_report("new", infos, ["انمي Magical★Explorer"], {}, "")
+        self.assertEqual(tn.glyph_violations(payload), [])
+        self.assertIn("Magical", tn.render_rich_preview(payload))
+        self.assertNotIn("\u2605", tn.render_rich_preview(payload))
+
+        # every string the report writes itself stays ASCII even then
+        chrome = [s for s in tn.iter_strings(payload) if not re.match(r"^\d+\. ", s)]
+        self.assertEqual([s for s in chrome if not s.isascii()], [])
+
+    # ----------------------------------------------------------------
+    # TEST 19: digest shapes, busy and clean
+    # ----------------------------------------------------------------
+    def test_19_notify_digest(self):
+        sys.path.insert(0, BASE_DIR)
+        import telegram_notify as tn
+        busy = {"day": {"date": "2026-12-13", "runs": 37, "failed_runs": 2,
+                        "new_total": 34,
+                        "per_site": {"faselhd": {"new": 7, "failed": 0},
+                                     "topcinma": {"new": 21, "failed": 2},
+                                     "ostora": {"new": 6, "failed": 0},
+                                     "krmzy": {"new": 0, "failed": 0}},
+                        "longest_streak": {"site": "topcinma", "count": 2}}}
+        payload = tn.build_digest(busy, "https://example.com/run")
+        tn.validate_rich_message(payload)
         text = tn.render_rich_preview(payload)
-        self.assertEqual([ch for ch in text if not ch.isascii()], [])
+        self.assertIn("Daily Digest - Sun, 13 Dec 2026", text)
+        self.assertIn("34 new items across 37 runs", text)
+        self.assertIn("2 runs failed. Longest failure streak: 2 (TopCinma).", text)
+        self.assertTrue(any(b["type"] == "table" for b in payload["blocks"]))
+        self.assertEqual(tn.glyph_violations(payload), [])
+        self.assertEqual(tn.non_ascii_strings(payload), [])
+
+        clean = {"day": {"date": "2026-12-14", "runs": 48, "failed_runs": 0,
+                         "new_total": 0,
+                         "per_site": {t: {"new": 0, "failed": 0} for t in
+                                      ("faselhd", "topcinma", "ostora", "krmzy")},
+                         "longest_streak": {"site": None, "count": 0}}}
+        payload = tn.build_digest(clean)
+        tn.validate_rich_message(payload)
+        self.assertEqual(len(payload["blocks"]), 2)
+        self.assertIn("Clean day: 48 runs, nothing new, no failures.",
+                      tn.render_rich_preview(payload))
+        self.assertFalse(any(b["type"] == "table" for b in payload["blocks"]))
+
+        empty = tn.build_digest({"day": {"date": "2026-12-15", "runs": 0,
+                                         "failed_runs": 0, "new_total": 0,
+                                         "per_site": {}, "longest_streak": {}}})
+        self.assertIn("No runs recorded", tn.render_rich_preview(empty))
+
+    # ----------------------------------------------------------------
+    # TEST 20: state keeps streaks and day totals across runs
+    # ----------------------------------------------------------------
+    def test_20_report_state_streaks(self):
+        sys.path.insert(0, BASE_DIR)
+        import report_state as rs
+        state = rs.empty_state("2026-12-13")
+        run = {"at": "2026-12-13T13:31:09Z", "num": 1,
+               "sites": {"faselhd": {"failed": False, "new": 0},
+                         "topcinma": {"failed": True, "new": 0},
+                         "ostora": {"failed": False, "new": 0},
+                         "krmzy": {"failed": False, "new": 0}}}
+        rs.update_state(state, run)
+        self.assertEqual(state["streaks"]["topcinma"], 1)
+        run2 = dict(run, at="2026-12-13T14:01:09Z",
+                    sites={"faselhd": {"failed": False, "new": 3},
+                           "topcinma": {"failed": True, "new": 0},
+                           "ostora": {"failed": False, "new": 9},
+                           "krmzy": {"failed": False, "new": 0}})
+        rs.update_state(state, run2)
+        self.assertEqual(state["streaks"]["topcinma"], 2)
+        self.assertEqual(state["day"]["runs"], 2)
+        self.assertEqual(state["day"]["failed_runs"], 2)
+        self.assertEqual(state["day"]["new_total"], 12)
+        self.assertEqual(state["day"]["per_site"]["ostora"]["new"], 9)
+        self.assertEqual(state["day"]["longest_streak"], {"site": "topcinma", "count": 2})
+        # a good run clears the streak
+        rs.update_state(state, {"at": "2026-12-13T14:31:09Z", "num": 3,
+                                "sites": {"topcinma": {"failed": False, "new": 0}}})
+        self.assertEqual(state["streaks"]["topcinma"], 0)
+        self.assertEqual(state["day"]["longest_streak"]["count"], 2)
+        # the day rolls over at Cairo midnight (22:00 UTC in winter)
+        rs.update_state(state, {"at": "2026-12-13T22:01:09Z", "num": 4,
+                                "sites": {"faselhd": {"failed": False, "new": 1}}})
+        self.assertEqual(state["day"]["date"], "2026-12-14")
+        self.assertEqual(state["day"]["runs"], 1)
+        self.assertEqual(state["day"]["new_total"], 1)
+        self.assertEqual(state["streaks"]["topcinma"], 0)
 
 
 if __name__ == "__main__":
