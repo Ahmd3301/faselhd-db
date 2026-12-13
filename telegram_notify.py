@@ -8,10 +8,12 @@ table. `--digest` sends the one daily summary instead of a per-run message.
 
 Two renderers share the same parsed blocks:
 
-* rich   - sendRichMessage with an explicit blocks payload. Default. Set
-           TELEGRAM_REPORT_FORMAT=plain or pass --plain to go back.
-* plain  - the original HTML sendMessage report (build_message), kept as the
-           revert path and used automatically if the rich send fails.
+* rich   - sendRichMessage with an explicit blocks payload. Default.
+* plain  - text-only shapes for a client that cannot render rich messages,
+           behind --plain / TELEGRAM_REPORT_FORMAT=plain. A failed rich send
+           falls back to it so a report is never lost.
+* legacy - the original four-block HTML report (build_message), behind
+           --legacy.
 """
 import json
 import os
@@ -203,7 +205,7 @@ def send_telegram(message):
 #   and table rows included), 20 table columns, 16 nesting levels.
 # validate_rich_message() below re-checks every one of those before we send.
 
-REPORT_FORMAT = os.environ.get("TELEGRAM_REPORT_FORMAT", "plain").strip().lower()
+REPORT_FORMAT = os.environ.get("TELEGRAM_REPORT_FORMAT", "rich").strip().lower()
 NEXT_REPORT_MINUTES = 30
 
 RICH_TEXT_LIMIT = 32768
@@ -300,7 +302,7 @@ def plain_text(rich):
 TITLE_CAP = 10          # a phone shows about a dozen lines before scrolling
 # Columns follow the design he approved: the Time column was dropped ("37s
 # against 44s is not a number you can act on, it belongs in the log") and the
-# skipped count moved into the collapsed details block.
+# skipped slugs are not in the message at all, they live in the run log.
 TABLE_COLUMNS = ("Site", "Status", "New")
 STATUS_WORDS = {"ok": "ok", "new": "new items", "failed": "failed",
                 "nodata": "no data"}
@@ -478,49 +480,6 @@ def _others_line(infos, failed):
         for tag in others)
 
 
-def _detail_blocks(infos):
-    """Per-site section detail, for the collapsed details block."""
-    out = []
-    for src in SOURCES:
-        info = infos.get(src["tag"])
-        if info is None:
-            out.append({"type": "paragraph",
-                        "text": f"{src['label']} - no data yet"})
-            continue
-        parts = []
-        gained = {sec for sec, _ in (info.get("updated") or [])}
-        if info.get("updated"):
-            updated = sorted(info["updated"], key=lambda x: -x[1])
-            parts.append("new: " + ", ".join(f"{sec} +{n}" for sec, n in updated))
-        if info.get("failed"):
-            parts.append("failed: " + str(info["failed"])[:160])
-        quiet = [sec for sec in (info.get("skipped") or []) if sec not in gained]
-        if quiet:
-            parts.append("skipped: " + ", ".join(quiet))
-        if not parts:
-            if info.get("total_new"):
-                note = "full scrape" if info.get("full") else "no section detail"
-                parts.append(f"{info['total_new']} new across "
-                             f"{_updated_sections(info)} section(s) ({note})")
-            else:
-                parts.append("nothing to report")
-        out.append({"type": "paragraph",
-                    "text": [_bold(src["label"]), " - " + "; ".join(parts)]})
-    return out
-
-
-def _detail_summary(infos):
-    skipped = sum(len((infos.get(s["tag"]) or {}).get("skipped") or []) for s in SOURCES)
-    updated = sum(_updated_sections(infos.get(s["tag"])) for s in SOURCES)
-    bits = []
-    if skipped:
-        bits.append(f"{skipped} skipped")
-    if updated:
-        bits.append(f"{updated} updated")
-    return "Details - " + (", ".join(bits) + " sections" if bits
-                           else "per-site breakdown")
-
-
 def _table_rows(infos):
     header = [{"text": [_bold(name)], "is_header": True} for name in TABLE_COLUMNS]
     header[2]["align"] = "right"
@@ -537,10 +496,15 @@ def _table_rows(infos):
 
 
 def _table_block(infos):
-    """The status table. The legend only appears when a site has no data,
-    because NONE is the one word that needs explaining."""
+    """The status table.
+
+    is_striped asks for alternating row shading and is_bordered for a visible
+    frame; the actual shades are Telegram's to choose, we can only ask. The
+    legend only appears when a site has no data, because NONE is the one word
+    that needs explaining.
+    """
     block = {"type": "table", "cells": _table_rows(infos),
-             "is_striped": True, "is_compact": True}
+             "is_striped": True, "is_bordered": True, "is_compact": True}
     if any(status_key(infos.get(src["tag"])) == "nodata" for src in SOURCES):
         block["caption"] = STATUS_LEGEND
     return block
@@ -591,8 +555,10 @@ def build_table_report(infos, titles, streaks, run_url="",
     clock = format_clock(_run_time(infos))
     if len(failed) == 1:
         lead = f"{clock} - {_label(failed[0])} failed"
-    else:
+    elif failed:
         lead = f"{clock} - {len(failed)} sites failed"
+    else:
+        lead = f"{clock} - {len(SOURCES)} sites"
     total = _total_new(infos)
 
     blocks = [{"type": "paragraph", "text": [_bold(lead)]}, _table_block(infos)]
@@ -610,8 +576,6 @@ def build_table_report(infos, titles, streaks, run_url="",
         blocks.append({"type": "paragraph",
                        "text": [_bold(_plural(total, 'new item'))]})
         blocks.extend(_news_blocks(infos, titles))
-    blocks.append({"type": "details", "summary": _detail_summary(infos),
-                   "blocks": _detail_blocks(infos), "is_open": False})
     blocks.append({"type": "footer", "text": _footer(next_minutes, run_url)})
     return {"blocks": blocks, "skip_entity_detection": True}
 
@@ -1213,8 +1177,8 @@ def _run_sites(infos):
 
 
 def _format_from_args(args):
-    """plain (default) | rich (kept behind a switch) | legacy (the old wall)."""
-    fmt = REPORT_FORMAT if REPORT_FORMAT in ("plain", "rich", "legacy") else "plain"
+    """rich (default) | plain (text-only shapes) | legacy (the old wall)."""
+    fmt = REPORT_FORMAT if REPORT_FORMAT in ("plain", "rich", "legacy") else "rich"
     if "--rich" in args:
         fmt = "rich"
     if "--legacy" in args:

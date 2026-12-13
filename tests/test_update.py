@@ -495,7 +495,13 @@ class TestPhase2(unittest.TestCase):
                          ["Site", "Status", "New"])
         self.assertEqual(len(table["cells"]), 1 + len(tn.SOURCES))
         self.assertEqual(tn.glyph_violations(payload), [])
-        self.assertTrue(any(b["type"] == "details" for b in payload["blocks"]))
+        # no collapsed details block, no skipped slugs in the message
+        self.assertFalse(any(b["type"] == "details" for b in payload["blocks"]))
+        self.assertNotIn("skipped", tn.render_rich_preview(payload))
+        # striped, bordered and compact are asked for; Telegram picks the shades
+        self.assertTrue(table["is_striped"])
+        self.assertTrue(table["is_bordered"])
+        self.assertTrue(table["is_compact"])
         # the caption only appears when a site has no data
         self.assertNotIn("caption", table)
         payload2 = tn.build_report("table", self._infos(
