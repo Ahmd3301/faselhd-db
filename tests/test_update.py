@@ -858,6 +858,42 @@ class TestPhase2(unittest.TestCase):
         self.assertEqual(result["status"], "error")
         self.assertIn("browser fetch", result["reason"])
 
+    # ----------------------------------------------------------------
+    # TEST 32: FaselHD alerts fire once, then daily, then on recovery
+    # ----------------------------------------------------------------
+    def test_32_alert_transitions(self):
+        sys.path.insert(0, BASE_DIR)
+        import faselhd_alert as fa
+        from datetime import datetime, timedelta, timezone
+
+        t0 = datetime(2026, 12, 13, 18, 0, tzinfo=timezone.utc)
+        ok = {"status": "ok", "since": None, "last_alert": None,
+              "last_ok": "2026-12-13T17:30:00Z"}
+        start = fa.decide(ok, "failed", "HTTP 403 bot challenge", 0, t0)
+        self.assertIn("refresh failed", start)
+        self.assertIn("HTTP 403", start)
+        self.assertIn("once a day", start)
+
+        failing = {"status": "failed", "since": "2026-12-13T18:00:00Z",
+                   "last_alert": "2026-12-13T18:00:00Z",
+                   "last_ok": "2026-12-13T17:30:00Z"}
+        self.assertIsNone(fa.decide(failing, "failed", "HTTP 403", 0,
+                                    t0 + timedelta(hours=6)))
+        daily = fa.decide(failing, "failed", "HTTP 403", 0,
+                          t0 + timedelta(hours=25))
+        self.assertIn("still failing after 25 hours", daily)
+
+        back = fa.decide(failing, "ok", "", 12, t0 + timedelta(hours=2))
+        self.assertIn("working again", back)
+        self.assertIn("12 new titles", back)
+        self.assertIsNone(fa.decide(ok, "ok", "", 0, t0))
+
+        # the alert text is plain English with no glyphs the report forbids
+        sys.path.insert(0, BASE_DIR)
+        import telegram_notify as tn
+        for msg in (start, daily, back):
+            self.assertEqual([c for c in msg if tn.is_glyph(c)], [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
