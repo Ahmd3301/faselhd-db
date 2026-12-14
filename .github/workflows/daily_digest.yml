@@ -10,8 +10,12 @@ on:
     - cron: "0 19 * * *"
   workflow_dispatch:
 
+# The digest marks its own day in report_state.json on the `report-state`
+# branch, so a second trigger the same day is a no-op. That push needs write
+# access; with contents: read the send succeeded and the flag was lost, which
+# is how the same day could be digested twice.
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   digest:
