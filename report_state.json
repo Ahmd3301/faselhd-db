@@ -7,7 +7,7 @@
       "count": 0,
       "site": null
     },
-    "new_total": 16,
+    "new_total": 17,
     "per_site": {
       "faselhd": {
         "failed": 0,
@@ -23,14 +23,14 @@
       },
       "topcinma": {
         "failed": 0,
-        "new": 7
+        "new": 8
       }
     },
-    "runs": 45
+    "runs": 46
   },
   "last_run": {
-    "at": "2026-12-16T20:01:41Z",
-    "num": 4051
+    "at": "2026-12-16T20:31:37Z",
+    "num": 4052
   },
   "streaks": {
     "faselhd": 0,
@@ -38,6 +38,6 @@
     "ostora": 0,
     "topcinma": 0
   },
-  "updated_at": "2026-12-16T20:01:41Z",
+  "updated_at": "2026-12-16T20:31:37Z",
   "version": 1
 }
