@@ -13269,3 +13269,15 @@ Run: 2026-12-18T16:57:49Z [faselhd]
 Total new (faselhd): 0 items across 0 sections
 Duration (faselhd): 52s
 
+Run: 2026-12-18T17:28:29Z [faselhd]
+[fd-movies      ] +0  -> skipped
+[fd-series      ] +0  -> skipped
+[fd-anime       ] +0  -> skipped
+[fd-asian-series] +1 -> new total
+[fd-asian-movies] +0  -> skipped
+[fd-hindi       ] +0  -> skipped
+[fd-anime-movies] +0  -> skipped
+[fd-tvshows     ] +0  -> skipped
+Total new (faselhd): 1 items across 1 sections
+Duration (faselhd): 56s
+
