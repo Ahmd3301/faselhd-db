@@ -1,17 +1,17 @@
 {
   "day": {
-    "date": "2026-12-18",
-    "digest_sent": "2026-12-18",
+    "date": "2026-12-19",
+    "digest_sent": null,
     "failed_runs": 0,
     "longest_streak": {
       "count": 0,
       "site": null
     },
-    "new_total": 24,
+    "new_total": 2,
     "per_site": {
       "faselhd": {
         "failed": 0,
-        "new": 15
+        "new": 2
       },
       "krmzy": {
         "failed": 0,
@@ -23,14 +23,14 @@
       },
       "topcinma": {
         "failed": 0,
-        "new": 9
+        "new": 0
       }
     },
-    "runs": 48
+    "runs": 1
   },
   "last_run": {
-    "at": "2026-12-18T21:31:31Z",
-    "num": 4150
+    "at": "2026-12-18T22:01:30Z",
+    "num": 4151
   },
   "streaks": {
     "faselhd": 0,
@@ -38,6 +38,6 @@
     "ostora": 0,
     "topcinma": 0
   },
-  "updated_at": "2026-12-18T21:31:31Z",
+  "updated_at": "2026-12-18T22:01:30Z",
   "version": 1
 }
