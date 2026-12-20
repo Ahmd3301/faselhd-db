@@ -14355,3 +14355,29 @@ Run: 2026-12-20T12:19:49Z [faselhd]
 Total new (faselhd): 0 items across 0 sections
 Duration (faselhd): 61s
 
+Run: 2026-12-20T12:31:01Z [topcinma]
+[tc-movies-foreign ] +0  -> skipped
+[tc-movies-asian   ] +0  -> skipped
+[tc-anime-movies   ] +0  -> skipped
+[tc-series-foreign ] +0  -> skipped
+[tc-series-anime   ] +0  -> skipped
+[tc-series-asian   ] +0  -> skipped
+Total new (topcinma): 0 items across 0 sections
+Duration (topcinma): 34s
+GRAND TOTAL: 0 new items | Faselhd 0 (61s) + TopCinma 0 (34s)
+
+Run: 2026-12-20T12:31:29Z [ostora]
+[os-ar-series      ] +0  -> skipped (drift 2%)
+[os-rn-series      ] +0  -> skipped (drift 0%)
+[os-arall-movies   ] +0  -> skipped (drift 0%)
+[os-ar26-movies    ] +1 -> new total (drift 0%)
+[os-ar25-movies    ] +0  -> skipped (drift 0%)
+[os-ar24-movies    ] +0  -> skipped (drift 0%)
+[os-ar23-movies    ] +0  -> skipped (drift 0%)
+[os-ar22-movies    ] +0  -> skipped (drift 0%)
+[os-ar21-movies    ] +0  -> skipped (drift 0%)
+[os-ar20-movies    ] +0  -> skipped (drift 0%)
+Total new (ostora): 1 items across 1 sections
+Duration (ostora): 28s
+GRAND TOTAL: 1 new items | Faselhd 0 (61s) + TopCinma 0 (34s) + Ostora 1 (28s)
+
