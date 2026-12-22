@@ -26,11 +26,11 @@
         "new": 1
       }
     },
-    "runs": 16
+    "runs": 17
   },
   "last_run": {
-    "at": "2026-12-22T05:31:34Z",
-    "num": 4310
+    "at": "2026-12-22T06:01:30Z",
+    "num": 4311
   },
   "streaks": {
     "faselhd": 0,
@@ -38,6 +38,6 @@
     "ostora": 0,
     "topcinma": 0
   },
-  "updated_at": "2026-12-22T05:31:34Z",
+  "updated_at": "2026-12-22T06:01:30Z",
   "version": 1
 }
