@@ -1,7 +1,7 @@
 {
   "day": {
     "date": "2026-12-22",
-    "digest_sent": null,
+    "digest_sent": "2026-12-22",
     "failed_runs": 0,
     "longest_streak": {
       "count": 0,
