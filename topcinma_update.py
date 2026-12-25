@@ -58,8 +58,17 @@ BY_KEY = {s["key"]: s for s in SECTIONS}
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 REST_PER_PAGE = 100
-REST_MAX_PAGES = 20      # delta mode cap (full mode: uncapped)
+REST_MAX_PAGES = 20      # full-scrape cap reference (delta scan: MAX_SCAN_PAGES)
 HTML_MAX_PAGES = 100     # delta mode cap (full mode: 300)
+
+# Delta scan window, same fixed depth as FaselHD (update.py MAX_SCAN_PAGES).
+# The listing is not append-only: a title can be published with an old date,
+# moved into a section, or re-dated, so a new slug can sit BELOW known ones.
+# Stopping at the first known slug (the old behaviour, and the Krmzy bug)
+# silently misses it and everything after it on every later run. So each
+# delta run always walks this many pages (or to the end of the listing,
+# whichever comes first) and collects every unknown slug in scan order.
+MAX_SCAN_PAGES = 6
 
 
 def eprint(*args, **kwargs):
@@ -255,18 +264,23 @@ def update_rest_section(cfg, dry_run, full):
         return {"section": key, "status": "full_scrape", "new_count": len(all_items)}
 
     known = {it["slug"] for it in db["items"]}
-    fresh, page = [], 1
-    while page <= REST_MAX_PAGES:
-        items, _ = fetch_rest_page(cfg["wp_id"], page)
+    fresh, seen, page = [], set(), 1
+    while page <= MAX_SCAN_PAGES:
+        items, total_pages = fetch_rest_page(cfg["wp_id"], page)
         if not items:
+            if page == 1:
+                # A section with a known DB cannot legitimately list zero
+                # titles: both REST bases failed. Report it instead of a
+                # silent "no_changes" that looks like a healthy run.
+                return {"section": key, "status": "error",
+                        "reason": "first REST page empty (fetch failed)"}
             break
-        stop = False
         for it in items:
-            if it["slug"] in known:
-                stop = True
-                break
+            if it["slug"] in known or it["slug"] in seen:
+                continue
+            seen.add(it["slug"])
             fresh.append(it)
-        if stop or len(items) < REST_PER_PAGE:
+        if len(items) < REST_PER_PAGE or (total_pages and page >= total_pages):
             break
         page += 1
         time.sleep(2)
@@ -318,18 +332,20 @@ def update_html_section(cfg, dry_run, full):
         return {"section": key, "status": "full_scrape", "new_count": len(all_items)}
 
     known = {it["slug"] for it in db["items"]}
-    fresh, page = [], 1
-    while page <= HTML_MAX_PAGES:
-        items, _ = fetch_html_page(cfg["cat_slug"], page)
+    fresh, seen, page = [], set(), 1
+    while page <= MAX_SCAN_PAGES:
+        items, total_pages = fetch_html_page(cfg["cat_slug"], page)
         if not items:
+            if page == 1:
+                return {"section": key, "status": "error",
+                        "reason": "first HTML page empty (fetch failed)"}
             break
-        stop = False
         for it in items:
-            if it["slug"] in known:
-                stop = True
-                break
+            if it["slug"] in known or it["slug"] in seen:
+                continue
+            seen.add(it["slug"])
             fresh.append(it)
-        if stop:
+        if page >= total_pages:
             break
         page += 1
         time.sleep(1)
