@@ -426,6 +426,55 @@ def _mark_failed_steps(infos):
     return infos
 
 
+def parse_reconcile_block():
+    """Latest Supabase reconcile summary from the log, or None.
+
+    supabase_push.py appends one block per run; the scrapers commit
+    update_log.txt before that step runs, so the block never reaches the
+    repo on its own. Folding it into the report state (saved after the
+    Supabase step) is the durable receipt: per-section desired/before/
+    after/written counts, readable without Actions log access. The
+    Telegram message format is unchanged.
+    """
+    if not os.path.exists(LOG_PATH):
+        return None
+    with open(LOG_PATH, "r", encoding="utf-8") as f:
+        entries = [e for e in f.read().strip().split("\n\n") if e.strip()]
+    for entry in reversed(entries):
+        lines = entry.strip().split("\n")
+        m = re.match(r"Supabase reconcile:\s*(\S+)", lines[0].strip())
+        if not m:
+            continue
+        result = {"at": m.group(1), "sections": {}}
+        for line in lines[1:]:
+            line = line.strip()
+            total = re.match(
+                r"reconcile total: sections=(\d+) file_rows=(\d+) "
+                r"written=(\d+) failed=(\d+)", line)
+            if total:
+                result.update(sections_count=int(total.group(1)),
+                              file_rows=int(total.group(2)),
+                              written=int(total.group(3)),
+                              failed=int(total.group(4)))
+                continue
+            sec = re.match(
+                r"reconcile\s+(\S+)\s+(\w+) desired=(\d+) before=(\d+) "
+                r"after=(\d+) written=(\d+) missing=(\d+) extra=(\d+)",
+                line)
+            if sec:
+                result["sections"][sec.group(1)] = {
+                    "status": sec.group(2),
+                    "desired": int(sec.group(3)),
+                    "before": int(sec.group(4)),
+                    "after": int(sec.group(5)),
+                    "written": int(sec.group(6)),
+                    "missing": int(sec.group(7)),
+                    "extra": int(sec.group(8)),
+                }
+        return result
+    return None
+
+
 def _run_sites(infos):
     return {src["tag"]: {"failed": status_key(infos.get(src["tag"])) == "failed",
                          "new": int((infos.get(src["tag"]) or {}).get("total_new") or 0)}
@@ -444,6 +493,9 @@ def run_report(dry_run=False):
     run_num = get_run_number(state)
     state = report_state.update_state(state, {"at": run_time, "num": run_num,
                                               "sites": _run_sites(infos)})
+    reconcile = parse_reconcile_block()
+    state["supabase_reconcile"] = reconcile or {
+        "status": "no_block", "run": run_num}
 
     if shape == "silent":
         print("No message: nothing new and nothing failed.")

@@ -330,8 +330,9 @@ def reconcile_all(client):
     One section failing does not stop the rest, but the caller exits
     non-zero afterwards so the run is visibly failed, not silently partial.
     A one-block summary is appended to update_log.txt (not in the
-    "Run: ... [tag]" shape, so the Telegram report parser ignores it);
-    the next scraper commit carries it into the repo as the receipt.
+    "Run: ... [tag]" shape, so the Telegram report parser ignores it as a
+    scraper block); telegram_notify folds it into report_state.json as
+    the durable receipt.
     """
     files = section_files()
     try:

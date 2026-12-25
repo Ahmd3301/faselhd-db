@@ -308,3 +308,27 @@ def test_first_page_empty_is_error_not_no_changes(monkeypatch, tmp_path):
     cfg = {"key": "tc-series-foreign", "kind": "html", "wp_id": 7,
            "cat_slug": "x"}
     assert tc.update_html_section(cfg, False, False)["status"] == "error"
+
+
+def test_parse_reconcile_block_receipt(monkeypatch, tmp_path):
+    import telegram_notify as tn
+    log = tmp_path / "update_log.txt"
+    log.write_text(
+        "Run: 2026-12-25T23:01:24Z [topcinma]\n"
+        "[tc-movies-foreign] +0  -> skipped\n\n"
+        "Supabase reconcile: 2026-12-25T23:02:40Z\n"
+        "reconcile fd-movies          updated desired=9000 before=8999 "
+        "after=9000 written=9000 missing=1 extra=0\n"
+        "reconcile kr-series          exact desired=196 before=196 "
+        "after=196 written=0 missing=0 extra=0\n"
+        "reconcile total: sections=24 file_rows=40000 written=9000 failed=0\n\n")
+    monkeypatch.setattr(tn, "LOG_PATH", str(log))
+    parsed = tn.parse_reconcile_block()
+    assert parsed["at"] == "2026-12-25T23:02:40Z"
+    assert parsed["sections_count"] == 24 and parsed["written"] == 9000
+    assert parsed["sections"]["fd-movies"]["after"] == 9000
+    assert parsed["sections"]["kr-series"]["status"] == "exact"
+    # scraper-block parsing is unaffected by the reconcile block
+    blocks = tn.parse_blocks()
+    assert blocks["topcinma"]["total_new"] == 0
+    assert "faselhd" not in blocks
