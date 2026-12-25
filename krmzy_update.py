@@ -5,7 +5,7 @@ Site: krmzy.org (Turkish series translated into Arabic).
 Only Turkish series (مسلسلات تركية) are collected.
 
 Scrapes all series from /series-list/ pages, follows each series page to count episodes,
-stores in output/Krmzy/krmzy-series.json with same contract as others:
+stores in output/Krmzy/kr-series.json with same contract as others:
   {section_key, rank, slug, name, link, img, added_at}
 
 Mirrors update.py/topcinma_update.py for delta/full-scrape, github_push, logging.
@@ -162,6 +162,53 @@ def save_delta(items):
     eprint(f"  delta {len(items)} items -> {path}")
 
 
+def merge_items(db_items, items_fetched, timestamp):
+    """Merge a full site listing into the DB in exact site order.
+
+    Every fetched item is checked (new series can appear anywhere in the
+    list, not only at the top). Known items keep their added_at (and any
+    extra stored fields) while name/img/link are refreshed from the site.
+    DB items missing from this scrape are kept after the site-ordered items
+    so a partial scrape can never delete known series.
+    Returns (merged_items, new_items).
+    """
+    db_by_slug = {}
+    for item in db_items:
+        db_by_slug.setdefault(item["slug"], item)
+
+    merged, all_new, seen = [], [], set()
+    for fetched_item in items_fetched:
+        slug = fetched_item["slug"]
+        if slug in seen:
+            continue
+        seen.add(slug)
+        known = db_by_slug.get(slug)
+        if known is None:
+            item = dict(fetched_item)
+            item["added_at"] = timestamp
+            all_new.append(item)
+        else:
+            item = dict(known)
+            item.update({
+                "section_key": SECTION_KEY,
+                "slug": slug,
+                "name": fetched_item["name"],
+                "img": fetched_item["img"],
+                "link": fetched_item["link"],
+            })
+            item.setdefault("added_at", timestamp)
+        merged.append(item)
+
+    for item in db_items:
+        if item["slug"] not in seen:
+            seen.add(item["slug"])
+            merged.append(dict(item))
+
+    for i, item in enumerate(merged):
+        item["rank"] = i + 1
+    return merged, all_new
+
+
 def update(dry_run=False):
     db = load_db()
     try:
@@ -194,25 +241,17 @@ def update(dry_run=False):
         save_delta(items_fetched)
         return {"section": SECTION_KEY, "status": "full_scrape", "new_count": len(items_fetched)}
 
-    db_slugs = {item["slug"] for item in db["items"]}
-    all_new = []
-    for item in items_fetched:
-        if item["slug"] not in db_slugs:
-            all_new.append(item)
-        else:
-            break  # since list is in order, stop when see known
+    # Scan the whole listing: new series are not guaranteed to sit at the
+    # top, so stopping at the first known slug misses everything after it.
+    # The DB is also reordered to exact site order on every update.
+    timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    merged, all_new = merge_items(db["items"], items_fetched, timestamp)
 
-    if not all_new:
+    if not all_new and merged == db["items"]:
         return {"section": SECTION_KEY, "status": "no_changes"}
 
-    timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    for i, item in enumerate(all_new):
-        item["rank"] = i + 1
-        item["added_at"] = timestamp
-    for i, item in enumerate(db["items"]):
-        item["rank"] = len(all_new) + i + 1
-    db["items"] = all_new + db["items"]
-    db["total"] = len(db["items"])
+    db["items"] = merged
+    db["total"] = len(merged)
     db["scraped_at"] = timestamp
     if not dry_run:
         save_db(db)
