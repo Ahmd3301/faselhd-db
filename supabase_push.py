@@ -31,6 +31,13 @@ SOURCE_ROOTS = [
 
 BATCH_SIZE = 1000
 
+# Krmzy only: the site listing order is the display order, and new series can
+# appear anywhere in it (not just on top), so the delta contract (new rows
+# below MIN(ord), existing rows untouched) cannot reproduce it. After every
+# push, reconcile this one section exactly against its output file.
+KRMZY_SECTION = "kr-series"
+KRMZY_FILE = os.path.join(BASE_DIR, "output", "Krmzy", "kr-series.json")
+
 
 def eprint(*args, **kwargs):
     print(*args, flush=True, **kwargs)
@@ -158,6 +165,64 @@ def push_rows(client, all_rows):
             eprint("  pushed %s [%d/%d] (1 request)" % (section, i + len(chunk), len(rows)))
 
 
+def sync_krmzy(client, include_posters=False):
+    """Reconcile kr-series in Supabase with output/Krmzy/kr-series.json.
+
+    Desired state: exactly the file's items, ord = rank (site order).
+    Reads current (slug, ord) once; if already exact, writes nothing.
+    Otherwise one upsert (ignore_duplicates=False) inserts missing series
+    and rewrites ord/name/img/link of existing ones. poster_cf is never
+    sent, so hosted-poster URLs already in Supabase are preserved; new
+    rows get poster_cf NULL, which the poster backfill picks up.
+    Rows present in Supabase but absent from the file are reported, not
+    deleted (a partial scrape must never delete known series).
+    """
+    if not os.path.isfile(KRMZY_FILE):
+        eprint("  krmzy sync: %s missing, skipping" % KRMZY_FILE)
+        return
+    items = [it for it in load_section(KRMZY_FILE).get("items") or []
+             if it.get("slug")]
+    items.sort(key=lambda it: it.get("rank") or 0)
+    desired = [(it["slug"], i + 1) for i, it in enumerate(items)]
+
+    def current():
+        res = (client.table("items").select("slug,ord")
+               .eq("section_key", KRMZY_SECTION).order("ord")
+               .range(0, 9999).execute())
+        return [(r["slug"], int(r["ord"])) for r in (res.data or [])]
+
+    before = current()
+    if before == desired:
+        eprint("  krmzy sync: already exact (%d rows, site order)" % len(desired))
+        return
+    extra = sorted({s for s, _ in before} - {s for s, _ in desired})
+    if extra:
+        eprint("  krmzy sync: %d rows in Supabase not in file (kept): %s"
+               % (len(extra), ",".join(extra[:10])))
+    rows = []
+    for it, (_, rank) in zip(items, desired):
+        row = to_row(KRMZY_SECTION, it, rank)
+        if include_posters:
+            row["poster_ws"] = it.get("img") or ""
+        rows.append(row)
+    for i in range(0, len(rows), BATCH_SIZE):
+        chunk = rows[i:i + BATCH_SIZE]
+        try:
+            client.table("items").upsert(
+                chunk, on_conflict="section_key,slug",
+                ignore_duplicates=False).execute()
+        except Exception as e:
+            eprint(f"ERROR krmzy sync upsert rows {i}-{i + len(chunk)}: {e}")
+            sys.exit(1)
+    after = current()
+    ok = [pair for pair in after if pair[0] in {s for s, _ in desired}] == desired
+    eprint("  krmzy sync: before=%d after=%d desired=%d exact=%s"
+           % (len(before), len(after), len(desired), ok))
+    if not ok:
+        eprint("ERROR: krmzy sync did not reach desired order")
+        sys.exit(1)
+
+
 def verify_counts(client, all_rows):
     for section, rows in all_rows.items():
         if not rows:
@@ -178,11 +243,7 @@ def main():
                         help="Do not delete delta files after success")
     args = parser.parse_args()
 
-    sections = collect_items(args.full)
-    if sections is None or not any(sections.values()):
-        eprint("No data to push%s, exiting" % (" (--full)" if args.full else ": no .delta files"))
-        return
-
+    sections = collect_items(args.full) or {}
     total = sum(len(v) for v in sections.values())
     eprint("Mode: %s | sections=%d | items=%d" % (
         "FULL" if args.full else "DELTA", len(sections), total))
@@ -190,11 +251,14 @@ def main():
     client = get_client()
     include_posters = poster_columns_available(client)
     all_rows = build_rows(sections, args.full, client, include_posters=include_posters)
-    if not any(all_rows.values()):
-        eprint("Nothing to push after filtering, exiting")
-        return
-    push_rows(client, all_rows)
-    verify_counts(client, all_rows)
+    if any(all_rows.values()):
+        push_rows(client, all_rows)
+        verify_counts(client, all_rows)
+    else:
+        eprint("No delta/full rows to push")
+    # Even with no delta (e.g. the output file was updated outside the
+    # scraper), kr-series must match its file in count and site order.
+    sync_krmzy(client, include_posters=include_posters)
 
     if not args.full and not args.keep_delta:
         import shutil
