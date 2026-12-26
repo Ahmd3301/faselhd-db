@@ -26,11 +26,11 @@
         "new": 88
       }
     },
-    "runs": 19
+    "runs": 20
   },
   "last_run": {
-    "at": "2026-12-26T07:03:05Z",
-    "num": 4505
+    "at": "2026-12-26T07:33:07Z",
+    "num": 4506
   },
   "streaks": {
     "faselhd": 0,
@@ -39,7 +39,7 @@
     "topcinma": 0
   },
   "supabase_reconcile": {
-    "at": "2026-12-26T07:03:21Z",
+    "at": "2026-12-26T07:33:22Z",
     "failed": 0,
     "file_rows": 36910,
     "sections": {
@@ -76,8 +76,8 @@
         "desired": 1548,
         "extra": 0,
         "missing": 0,
-        "status": "updated",
-        "written": 1548
+        "status": "exact",
+        "written": 0
       },
       "fd-hindi": {
         "after": 932,
@@ -270,8 +270,8 @@
       }
     },
     "sections_count": 25,
-    "written": 1548
+    "written": 0
   },
-  "updated_at": "2026-12-26T07:03:05Z",
+  "updated_at": "2026-12-26T07:33:07Z",
   "version": 1
 }
