@@ -332,3 +332,25 @@ def test_parse_reconcile_block_receipt(monkeypatch, tmp_path):
     blocks = tn.parse_blocks()
     assert blocks["topcinma"]["total_new"] == 0
     assert "faselhd" not in blocks
+
+
+def test_reconcile_upsert_retries_transient_failure(monkeypatch, tmp_path):
+    monkeypatch.setattr(supabase_push.time, "sleep", lambda *_: None)
+    client = FakeClient()
+    client.seed("fd-movies", "a", -5)
+    path = write_section(tmp_path, "fd-movies", [item("a", 1)])
+    real_table = client.table
+    attempts = {"n": 0}
+
+    class FlakyQuery(FakeQuery):
+        def execute(self):
+            if self.upsert_rows is not None:
+                attempts["n"] += 1
+                if attempts["n"] < 3:
+                    raise RuntimeError("transient 502")
+            return super().execute()
+
+    client.table = lambda name: FlakyQuery(client, name)
+    summary = supabase_push.reconcile_section(client, "fd-movies", path)
+    assert summary["status"] == "updated" and attempts["n"] == 3
+    client.table = real_table

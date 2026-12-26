@@ -27,6 +27,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from datetime import datetime, timezone
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -295,13 +296,24 @@ def reconcile_section(client, section, path):
     } for it, rank in to_write]
     for i in range(0, len(rows), BATCH_SIZE):
         chunk = rows[i:i + BATCH_SIZE]
-        try:
-            client.table("items").upsert(
-                chunk, on_conflict="section_key,slug",
-                ignore_duplicates=False).execute()
-        except Exception as e:  # noqa: BLE001
-            summary["detail"] = "upsert rows %d-%d failed: %s" % (
-                i, i + len(chunk), str(e)[:160])
+        # Upsert is idempotent, so a transient failure (timeout, 5xx) is
+        # safe to retry; run 4490 lost two whole sections to one failed
+        # first batch each. Three attempts, then report the section.
+        last_error = None
+        for attempt in range(3):
+            try:
+                client.table("items").upsert(
+                    chunk, on_conflict="section_key,slug",
+                    ignore_duplicates=False).execute()
+                last_error = None
+                break
+            except Exception as e:  # noqa: BLE001
+                last_error = e
+                if attempt < 2:
+                    time.sleep(2 * (attempt + 1))
+        if last_error is not None:
+            summary["detail"] = "upsert rows %d-%d failed after 3 tries: %s" % (
+                i, i + len(chunk), str(last_error)[:160])
             summary["written"] = i
             eprint("  reconcile %-18s ERROR %s" % (section, summary["detail"]))
             return summary

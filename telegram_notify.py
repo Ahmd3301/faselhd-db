@@ -459,7 +459,8 @@ def parse_reconcile_block():
                 continue
             sec = re.match(
                 r"reconcile\s+(\S+)\s+(\w+) desired=(\d+) before=(\d+) "
-                r"after=(\d+) written=(\d+) missing=(\d+) extra=(\d+)",
+                r"after=(\d+) written=(\d+) missing=(\d+) extra=(\d+)"
+                r"(?:\s+(.*))?",
                 line)
             if sec:
                 result["sections"][sec.group(1)] = {
@@ -471,6 +472,9 @@ def parse_reconcile_block():
                     "missing": int(sec.group(7)),
                     "extra": int(sec.group(8)),
                 }
+                if sec.group(9):
+                    result["sections"][sec.group(1)]["detail"] = \
+                        sec.group(9)[:200]
         return result
     return None
 
