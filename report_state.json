@@ -26,11 +26,11 @@
         "new": 1
       }
     },
-    "runs": 27
+    "runs": 28
   },
   "last_run": {
-    "at": "2026-12-27T11:03:39Z",
-    "num": 4561
+    "at": "2026-12-27T11:32:56Z",
+    "num": 4562
   },
   "streaks": {
     "faselhd": 0,
@@ -39,7 +39,7 @@
     "topcinma": 0
   },
   "supabase_reconcile": {
-    "at": "2026-12-27T11:04:04Z",
+    "at": "2026-12-27T11:33:17Z",
     "failed": 0,
     "file_rows": 36919,
     "sections": {
@@ -103,8 +103,8 @@
         "desired": 4262,
         "extra": 0,
         "missing": 0,
-        "status": "updated",
-        "written": 4262
+        "status": "exact",
+        "written": 0
       },
       "fd-tvshows": {
         "after": 185,
@@ -270,8 +270,8 @@
       }
     },
     "sections_count": 25,
-    "written": 4262
+    "written": 0
   },
-  "updated_at": "2026-12-27T11:03:39Z",
+  "updated_at": "2026-12-27T11:32:56Z",
   "version": 1
 }
