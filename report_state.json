@@ -7,11 +7,11 @@
       "count": 0,
       "site": null
     },
-    "new_total": 6,
+    "new_total": 8,
     "per_site": {
       "faselhd": {
         "failed": 0,
-        "new": 5
+        "new": 6
       },
       "krmzy": {
         "failed": 0,
@@ -23,14 +23,14 @@
       },
       "topcinma": {
         "failed": 0,
-        "new": 1
+        "new": 2
       }
     },
-    "runs": 35
+    "runs": 36
   },
   "last_run": {
-    "at": "2026-12-27T15:01:37Z",
-    "num": 4569
+    "at": "2026-12-27T15:33:00Z",
+    "num": 4570
   },
   "streaks": {
     "faselhd": 0,
@@ -39,9 +39,9 @@
     "topcinma": 0
   },
   "supabase_reconcile": {
-    "at": "2026-12-27T15:02:14Z",
+    "at": "2026-12-27T15:33:23Z",
     "failed": 0,
-    "file_rows": 36920,
+    "file_rows": 36922,
     "sections": {
       "fd-anime": {
         "after": 2019,
@@ -98,13 +98,13 @@
         "written": 0
       },
       "fd-series": {
-        "after": 4262,
-        "before": 4262,
-        "desired": 4262,
+        "after": 4263,
+        "before": 4263,
+        "desired": 4263,
         "extra": 0,
         "missing": 0,
-        "status": "exact",
-        "written": 0
+        "status": "updated",
+        "written": 4263
       },
       "fd-tvshows": {
         "after": 186,
@@ -112,8 +112,8 @@
         "desired": 186,
         "extra": 0,
         "missing": 0,
-        "status": "updated",
-        "written": 186
+        "status": "exact",
+        "written": 0
       },
       "kr-series": {
         "after": 196,
@@ -233,13 +233,13 @@
         "written": 0
       },
       "tc-movies-foreign": {
-        "after": 3713,
-        "before": 3713,
-        "desired": 3713,
+        "after": 3714,
+        "before": 3714,
+        "desired": 3714,
         "extra": 0,
         "missing": 0,
-        "status": "exact",
-        "written": 0
+        "status": "updated",
+        "written": 3714
       },
       "tc-series-anime": {
         "after": 935,
@@ -270,8 +270,8 @@
       }
     },
     "sections_count": 25,
-    "written": 186
+    "written": 7977
   },
-  "updated_at": "2026-12-27T15:01:37Z",
+  "updated_at": "2026-12-27T15:33:00Z",
   "version": 1
 }
