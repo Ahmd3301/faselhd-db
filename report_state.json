@@ -26,11 +26,11 @@
         "new": 2
       }
     },
-    "runs": 36
+    "runs": 37
   },
   "last_run": {
-    "at": "2026-12-27T15:33:00Z",
-    "num": 4570
+    "at": "2026-12-27T16:03:15Z",
+    "num": 4571
   },
   "streaks": {
     "faselhd": 0,
@@ -39,7 +39,7 @@
     "topcinma": 0
   },
   "supabase_reconcile": {
-    "at": "2026-12-27T15:33:23Z",
+    "at": "2026-12-27T16:03:37Z",
     "failed": 0,
     "file_rows": 36922,
     "sections": {
@@ -103,8 +103,8 @@
         "desired": 4263,
         "extra": 0,
         "missing": 0,
-        "status": "updated",
-        "written": 4263
+        "status": "exact",
+        "written": 0
       },
       "fd-tvshows": {
         "after": 186,
@@ -238,8 +238,8 @@
         "desired": 3714,
         "extra": 0,
         "missing": 0,
-        "status": "updated",
-        "written": 3714
+        "status": "exact",
+        "written": 0
       },
       "tc-series-anime": {
         "after": 935,
@@ -270,8 +270,8 @@
       }
     },
     "sections_count": 25,
-    "written": 7977
+    "written": 0
   },
-  "updated_at": "2026-12-27T15:33:00Z",
+  "updated_at": "2026-12-27T16:03:15Z",
   "version": 1
 }
