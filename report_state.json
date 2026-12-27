@@ -7,11 +7,11 @@
       "count": 0,
       "site": null
     },
-    "new_total": 5,
+    "new_total": 6,
     "per_site": {
       "faselhd": {
         "failed": 0,
-        "new": 4
+        "new": 5
       },
       "krmzy": {
         "failed": 0,
@@ -26,11 +26,11 @@
         "new": 1
       }
     },
-    "runs": 34
+    "runs": 35
   },
   "last_run": {
-    "at": "2026-12-27T14:33:16Z",
-    "num": 4568
+    "at": "2026-12-27T15:01:37Z",
+    "num": 4569
   },
   "streaks": {
     "faselhd": 0,
@@ -39,9 +39,9 @@
     "topcinma": 0
   },
   "supabase_reconcile": {
-    "at": "2026-12-27T14:33:38Z",
+    "at": "2026-12-27T15:02:14Z",
     "failed": 0,
-    "file_rows": 36919,
+    "file_rows": 36920,
     "sections": {
       "fd-anime": {
         "after": 2019,
@@ -107,13 +107,13 @@
         "written": 0
       },
       "fd-tvshows": {
-        "after": 185,
-        "before": 185,
-        "desired": 185,
+        "after": 186,
+        "before": 186,
+        "desired": 186,
         "extra": 0,
         "missing": 0,
-        "status": "exact",
-        "written": 0
+        "status": "updated",
+        "written": 186
       },
       "kr-series": {
         "after": 196,
@@ -270,8 +270,8 @@
       }
     },
     "sections_count": 25,
-    "written": 0
+    "written": 186
   },
-  "updated_at": "2026-12-27T14:33:16Z",
+  "updated_at": "2026-12-27T15:01:37Z",
   "version": 1
 }
