@@ -26,11 +26,11 @@
         "new": 1
       }
     },
-    "runs": 20
+    "runs": 21
   },
   "last_run": {
-    "at": "2026-12-27T07:33:00Z",
-    "num": 4554
+    "at": "2026-12-27T08:03:17Z",
+    "num": 4555
   },
   "streaks": {
     "faselhd": 0,
@@ -39,7 +39,7 @@
     "topcinma": 0
   },
   "supabase_reconcile": {
-    "at": "2026-12-27T07:33:19Z",
+    "at": "2026-12-27T08:03:37Z",
     "failed": 0,
     "file_rows": 36917,
     "sections": {
@@ -85,8 +85,8 @@
         "desired": 933,
         "extra": 0,
         "missing": 0,
-        "status": "updated",
-        "written": 933
+        "status": "exact",
+        "written": 0
       },
       "fd-movies": {
         "after": 14383,
@@ -270,8 +270,8 @@
       }
     },
     "sections_count": 25,
-    "written": 933
+    "written": 0
   },
-  "updated_at": "2026-12-27T07:33:00Z",
+  "updated_at": "2026-12-27T08:03:17Z",
   "version": 1
 }
