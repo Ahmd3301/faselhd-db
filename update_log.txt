@@ -20197,3 +20197,35 @@ Run: 2026-12-29T22:28:09Z [faselhd]
 Total new (faselhd): 0 items across 0 sections
 Duration (faselhd): 56s
 
+Run: 2026-12-29T22:32:37Z [topcinma]
+[tc-movies-foreign ] +0  -> skipped
+[tc-movies-asian   ] +0  -> skipped
+[tc-anime-movies   ] +0  -> skipped
+[tc-series-foreign ] +0  -> skipped
+[tc-series-anime   ] +0  -> skipped
+[tc-series-asian   ] +0  -> skipped
+Total new (topcinma): 0 items across 0 sections
+Duration (topcinma): 132s
+GRAND TOTAL: 0 new items | Faselhd 0 (56s) + TopCinma 0 (132s)
+
+Run: 2026-12-29T22:33:06Z [ostora]
+[os-ar-series      ] +0  -> skipped (drift 2%)
+[os-rn-series      ] +0  -> skipped (drift 0%)
+[os-arall-movies   ] +0  -> skipped (drift 0%)
+[os-ar26-movies    ] +0  -> skipped (drift 0%)
+[os-ar25-movies    ] +0  -> skipped (drift 0%)
+[os-ar24-movies    ] +0  -> skipped (drift 0%)
+[os-ar23-movies    ] +0  -> skipped (drift 0%)
+[os-ar22-movies    ] +0  -> skipped (drift 0%)
+[os-ar21-movies    ] +0  -> skipped (drift 0%)
+[os-ar20-movies    ] +0  -> skipped (drift 0%)
+Total new (ostora): 0 items across 0 sections
+Duration (ostora): 29s
+GRAND TOTAL: 0 new items | Faselhd 0 (56s) + TopCinma 0 (132s) + Ostora 0 (29s)
+
+Run: 2026-12-29T22:33:09Z [krmzy]
+[kr-series         ] +0 -> new total
+Total new (krmzy): 0 items across 1 sections
+Duration (krmzy): 3s
+GRAND TOTAL: 0 new items | Faselhd 0 (56s) + TopCinma 0 (132s) + Ostora 0 (29s) + Krmzy 0 (3s)
+
