@@ -20537,3 +20537,35 @@ Run: 2026-12-30T10:11:32Z [faselhd]
 Total new (faselhd): 0 items across 0 sections
 Duration (faselhd): 41s
 
+Run: 2026-12-30T10:31:04Z [topcinma]
+[tc-movies-foreign ] ERROR: first REST page empty (fetch failed)
+[tc-movies-asian   ] ERROR: first REST page empty (fetch failed)
+[tc-anime-movies   ] ERROR: first REST page empty (fetch failed)
+[tc-series-foreign ] ERROR: first HTML page empty (fetch failed)
+[tc-series-anime   ] ERROR: first HTML page empty (fetch failed)
+[tc-series-asian   ] ERROR: first HTML page empty (fetch failed)
+Total new (topcinma): 0 items across 0 sections
+Duration (topcinma): 26s
+GRAND TOTAL: 0 new items | Faselhd 0 (41s) + TopCinma 0 (26s)
+
+Run: 2026-12-30T10:36:28Z [ostora]
+[os-ar-series      ] ERROR: empty API response
+[os-rn-series      ] ERROR: empty API response
+[os-arall-movies   ] ERROR: empty API response
+[os-ar26-movies    ] ERROR: empty API response
+[os-ar25-movies    ] ERROR: empty API response
+[os-ar24-movies    ] ERROR: empty API response
+[os-ar23-movies    ] ERROR: empty API response
+[os-ar22-movies    ] ERROR: empty API response
+[os-ar21-movies    ] ERROR: empty API response
+[os-ar20-movies    ] ERROR: empty API response
+Total new (ostora): 0 items across 0 sections
+Duration (ostora): 323s
+GRAND TOTAL: 0 new items | Faselhd 0 (41s) + TopCinma 0 (26s) + Ostora 0 (323s)
+
+Run: 2026-12-30T10:36:31Z [krmzy]
+[kr-series         ] +0 -> new total
+Total new (krmzy): 0 items across 1 sections
+Duration (krmzy): 3s
+GRAND TOTAL: 0 new items | Faselhd 0 (41s) + TopCinma 0 (26s) + Ostora 0 (323s) + Krmzy 0 (3s)
+
