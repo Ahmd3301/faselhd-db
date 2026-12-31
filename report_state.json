@@ -26,11 +26,11 @@
         "new": 2
       }
     },
-    "runs": 46
+    "runs": 47
   },
   "last_run": {
-    "at": "2026-12-31T20:32:48Z",
-    "num": 4772
+    "at": "2026-12-31T21:03:03Z",
+    "num": 4773
   },
   "streaks": {
     "faselhd": 0,
@@ -39,7 +39,7 @@
     "topcinma": 0
   },
   "supabase_reconcile": {
-    "at": "2026-12-31T20:33:13Z",
+    "at": "2026-12-31T21:03:25Z",
     "failed": 0,
     "file_rows": 36946,
     "sections": {
@@ -130,8 +130,8 @@
         "desired": 1192,
         "extra": 0,
         "missing": 0,
-        "status": "updated",
-        "written": 1192
+        "status": "exact",
+        "written": 0
       },
       "os-ar20-movies": {
         "after": 4,
@@ -270,8 +270,8 @@
       }
     },
     "sections_count": 25,
-    "written": 1192
+    "written": 0
   },
-  "updated_at": "2026-12-31T20:32:48Z",
+  "updated_at": "2026-12-31T21:03:03Z",
   "version": 1
 }
