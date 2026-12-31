@@ -21584,3 +21584,29 @@ Run: 2026-12-31T23:25:07Z [faselhd]
 Total new (faselhd): 0 items across 0 sections
 Duration (faselhd): 41s
 
+Run: 2026-12-31T23:31:00Z [topcinma]
+[tc-movies-foreign ] ERROR: first REST page empty (fetch failed)
+[tc-movies-asian   ] ERROR: first REST page empty (fetch failed)
+[tc-anime-movies   ] ERROR: first REST page empty (fetch failed)
+[tc-series-foreign ] ERROR: first HTML page empty (fetch failed)
+[tc-series-anime   ] ERROR: first HTML page empty (fetch failed)
+[tc-series-asian   ] ERROR: first HTML page empty (fetch failed)
+Total new (topcinma): 0 items across 0 sections
+Duration (topcinma): 25s
+GRAND TOTAL: 0 new items | Faselhd 0 (41s) + TopCinma 0 (25s)
+
+Run: 2026-12-31T23:31:29Z [ostora]
+[os-ar-series      ] +1 -> new total (drift 2%)
+[os-rn-series      ] +0  -> skipped (drift 0%)
+[os-arall-movies   ] +0  -> skipped (drift 0%)
+[os-ar26-movies    ] +0  -> skipped (drift 0%)
+[os-ar25-movies    ] +0  -> skipped (drift 0%)
+[os-ar24-movies    ] +0  -> skipped (drift 0%)
+[os-ar23-movies    ] +0  -> skipped (drift 0%)
+[os-ar22-movies    ] +0  -> skipped (drift 0%)
+[os-ar21-movies    ] +0  -> skipped (drift 0%)
+[os-ar20-movies    ] +0  -> skipped (drift 0%)
+Total new (ostora): 1 items across 1 sections
+Duration (ostora): 29s
+GRAND TOTAL: 1 new items | Faselhd 0 (41s) + TopCinma 0 (25s) + Ostora 1 (29s)
+
