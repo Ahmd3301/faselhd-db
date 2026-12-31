@@ -26,11 +26,11 @@
         "new": 0
       }
     },
-    "runs": 13
+    "runs": 14
   },
   "last_run": {
-    "at": "2026-12-31T04:03:16Z",
-    "num": 4739
+    "at": "2026-12-31T04:32:49Z",
+    "num": 4740
   },
   "streaks": {
     "faselhd": 0,
@@ -39,7 +39,7 @@
     "topcinma": 0
   },
   "supabase_reconcile": {
-    "at": "2026-12-31T04:03:32Z",
+    "at": "2026-12-31T04:33:10Z",
     "failed": 0,
     "file_rows": 36942,
     "sections": {
@@ -272,6 +272,6 @@
     "sections_count": 25,
     "written": 0
   },
-  "updated_at": "2026-12-31T04:03:16Z",
+  "updated_at": "2026-12-31T04:32:49Z",
   "version": 1
 }
