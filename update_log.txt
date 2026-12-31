@@ -21250,3 +21250,14 @@ Run: 2026-12-31T13:43:44Z [faselhd]
 Total new (faselhd): 0 items across 0 sections
 Duration (faselhd): 38s
 
+Run: 2026-12-31T14:02:27Z [topcinma]
+[tc-movies-foreign ] +0  -> skipped
+[tc-movies-asian   ] +0  -> skipped
+[tc-anime-movies   ] +0  -> skipped
+[tc-series-foreign ] +0  -> skipped
+[tc-series-anime   ] ERROR: first HTML page empty (fetch failed)
+[tc-series-asian   ] +1 -> new total
+Total new (topcinma): 1 items across 1 sections
+Duration (topcinma): 116s
+GRAND TOTAL: 1 new items | Faselhd 0 (38s) + TopCinma 1 (116s)
+
