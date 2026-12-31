@@ -7,7 +7,7 @@
       "count": 0,
       "site": null
     },
-    "new_total": 2,
+    "new_total": 3,
     "per_site": {
       "faselhd": {
         "failed": 0,
@@ -19,18 +19,18 @@
       },
       "ostora": {
         "failed": 0,
-        "new": 0
+        "new": 1
       },
       "topcinma": {
         "failed": 0,
         "new": 2
       }
     },
-    "runs": 41
+    "runs": 42
   },
   "last_run": {
-    "at": "2026-12-31T18:02:47Z",
-    "num": 4767
+    "at": "2026-12-31T18:32:38Z",
+    "num": 4768
   },
   "streaks": {
     "faselhd": 0,
@@ -39,9 +39,9 @@
     "topcinma": 0
   },
   "supabase_reconcile": {
-    "at": "2026-12-31T18:03:10Z",
+    "at": "2026-12-31T18:33:03Z",
     "failed": 0,
-    "file_rows": 36944,
+    "file_rows": 36945,
     "sections": {
       "fd-anime": {
         "after": 2019,
@@ -125,13 +125,13 @@
         "written": 0
       },
       "os-ar-series": {
-        "after": 1190,
-        "before": 1190,
-        "desired": 1190,
+        "after": 1191,
+        "before": 1191,
+        "desired": 1191,
         "extra": 0,
         "missing": 0,
-        "status": "exact",
-        "written": 0
+        "status": "updated",
+        "written": 1191
       },
       "os-ar20-movies": {
         "after": 4,
@@ -270,8 +270,8 @@
       }
     },
     "sections_count": 25,
-    "written": 0
+    "written": 1191
   },
-  "updated_at": "2026-12-31T18:02:47Z",
+  "updated_at": "2026-12-31T18:32:38Z",
   "version": 1
 }
