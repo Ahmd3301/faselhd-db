@@ -26,11 +26,11 @@
         "new": 30
       }
     },
-    "runs": 44
+    "runs": 45
   },
   "last_run": {
-    "at": "2027-01-01T19:32:52Z",
-    "num": 4818
+    "at": "2027-01-01T20:02:49Z",
+    "num": 4819
   },
   "streaks": {
     "faselhd": 0,
@@ -39,7 +39,7 @@
     "topcinma": 0
   },
   "supabase_reconcile": {
-    "at": "2027-01-01T19:33:25Z",
+    "at": "2027-01-01T20:03:07Z",
     "failed": 0,
     "file_rows": 36958,
     "sections": {
@@ -247,8 +247,8 @@
         "desired": 941,
         "extra": 0,
         "missing": 0,
-        "status": "updated",
-        "written": 941
+        "status": "exact",
+        "written": 0
       },
       "tc-series-asian": {
         "after": 1941,
@@ -270,8 +270,8 @@
       }
     },
     "sections_count": 25,
-    "written": 941
+    "written": 0
   },
-  "updated_at": "2027-01-01T19:32:52Z",
+  "updated_at": "2027-01-01T20:02:49Z",
   "version": 1
 }
