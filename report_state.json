@@ -26,11 +26,11 @@
         "new": 0
       }
     },
-    "runs": 5
+    "runs": 6
   },
   "last_run": {
-    "at": "2027-01-01T00:03:00Z",
-    "num": 4779
+    "at": "2027-01-01T00:32:36Z",
+    "num": 4780
   },
   "streaks": {
     "faselhd": 0,
@@ -39,7 +39,7 @@
     "topcinma": 0
   },
   "supabase_reconcile": {
-    "at": "2027-01-01T00:03:18Z",
+    "at": "2027-01-01T00:32:52Z",
     "failed": 0,
     "file_rows": 36948,
     "sections": {
@@ -193,8 +193,8 @@
         "desired": 46,
         "extra": 0,
         "missing": 0,
-        "status": "updated",
-        "written": 46
+        "status": "exact",
+        "written": 0
       },
       "os-arall-movies": {
         "after": 687,
@@ -270,8 +270,8 @@
       }
     },
     "sections_count": 25,
-    "written": 46
+    "written": 0
   },
-  "updated_at": "2027-01-01T00:03:00Z",
+  "updated_at": "2027-01-01T00:32:36Z",
   "version": 1
 }
