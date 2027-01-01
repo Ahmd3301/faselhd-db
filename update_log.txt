@@ -21792,3 +21792,14 @@ Run: 2027-01-01T05:32:15Z [faselhd]
 Total new (faselhd): 0 items across 0 sections
 Duration (faselhd): 51s
 
+Run: 2027-01-01T06:02:27Z [topcinma]
+[tc-movies-foreign ] +0  -> skipped
+[tc-movies-asian   ] +0  -> skipped
+[tc-anime-movies   ] +0  -> skipped
+[tc-series-foreign ] +0  -> skipped
+[tc-series-anime   ] +5 -> new total
+[tc-series-asian   ] +0  -> skipped
+Total new (topcinma): 5 items across 1 sections
+Duration (topcinma): 120s
+GRAND TOTAL: 5 new items | Faselhd 0 (51s) + TopCinma 5 (120s)
+
