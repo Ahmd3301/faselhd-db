@@ -26,11 +26,11 @@
         "new": 1
       }
     },
-    "runs": 7
+    "runs": 8
   },
   "last_run": {
-    "at": "2027-01-02T01:02:47Z",
-    "num": 4829
+    "at": "2027-01-02T01:31:27Z",
+    "num": 4830
   },
   "streaks": {
     "faselhd": 0,
@@ -39,7 +39,7 @@
     "topcinma": 0
   },
   "supabase_reconcile": {
-    "at": "2027-01-02T01:03:16Z",
+    "at": "2027-01-02T01:32:02Z",
     "failed": 0,
     "file_rows": 36959,
     "sections": {
@@ -238,8 +238,8 @@
         "desired": 3718,
         "extra": 0,
         "missing": 0,
-        "status": "updated",
-        "written": 3718
+        "status": "exact",
+        "written": 0
       },
       "tc-series-anime": {
         "after": 941,
@@ -270,8 +270,8 @@
       }
     },
     "sections_count": 25,
-    "written": 3718
+    "written": 0
   },
-  "updated_at": "2027-01-02T01:02:47Z",
+  "updated_at": "2027-01-02T01:31:27Z",
   "version": 1
 }
