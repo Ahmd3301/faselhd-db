@@ -7,7 +7,7 @@
       "count": 0,
       "site": null
     },
-    "new_total": 1,
+    "new_total": 2,
     "per_site": {
       "faselhd": {
         "failed": 0,
@@ -23,14 +23,14 @@
       },
       "topcinma": {
         "failed": 0,
-        "new": 1
+        "new": 2
       }
     },
-    "runs": 25
+    "runs": 26
   },
   "last_run": {
-    "at": "2027-01-02T10:03:10Z",
-    "num": 4847
+    "at": "2027-01-02T10:05:34Z",
+    "num": 4848
   },
   "streaks": {
     "faselhd": 0,
@@ -39,239 +39,9 @@
     "topcinma": 0
   },
   "supabase_reconcile": {
-    "at": "2027-01-02T10:03:29Z",
-    "failed": 0,
-    "file_rows": 36959,
-    "sections": {
-      "fd-anime": {
-        "after": 2019,
-        "before": 2019,
-        "desired": 2019,
-        "extra": 0,
-        "missing": 0,
-        "status": "exact",
-        "written": 0
-      },
-      "fd-anime-movies": {
-        "after": 404,
-        "before": 404,
-        "desired": 404,
-        "extra": 0,
-        "missing": 0,
-        "status": "exact",
-        "written": 0
-      },
-      "fd-asian-movies": {
-        "after": 1369,
-        "before": 1369,
-        "desired": 1369,
-        "extra": 0,
-        "missing": 0,
-        "status": "exact",
-        "written": 0
-      },
-      "fd-asian-series": {
-        "after": 1548,
-        "before": 1548,
-        "desired": 1548,
-        "extra": 0,
-        "missing": 0,
-        "status": "exact",
-        "written": 0
-      },
-      "fd-hindi": {
-        "after": 933,
-        "before": 933,
-        "desired": 933,
-        "extra": 0,
-        "missing": 0,
-        "status": "exact",
-        "written": 0
-      },
-      "fd-movies": {
-        "after": 14386,
-        "before": 14386,
-        "desired": 14386,
-        "extra": 0,
-        "missing": 0,
-        "status": "exact",
-        "written": 0
-      },
-      "fd-series": {
-        "after": 4264,
-        "before": 4264,
-        "desired": 4264,
-        "extra": 0,
-        "missing": 0,
-        "status": "exact",
-        "written": 0
-      },
-      "fd-tvshows": {
-        "after": 186,
-        "before": 186,
-        "desired": 186,
-        "extra": 0,
-        "missing": 0,
-        "status": "exact",
-        "written": 0
-      },
-      "kr-series": {
-        "after": 196,
-        "before": 196,
-        "desired": 196,
-        "extra": 0,
-        "missing": 0,
-        "status": "exact",
-        "written": 0
-      },
-      "os-ar-series": {
-        "after": 1193,
-        "before": 1193,
-        "desired": 1193,
-        "extra": 0,
-        "missing": 0,
-        "status": "exact",
-        "written": 0
-      },
-      "os-ar20-movies": {
-        "after": 4,
-        "before": 4,
-        "desired": 4,
-        "extra": 0,
-        "missing": 0,
-        "status": "exact",
-        "written": 0
-      },
-      "os-ar21-movies": {
-        "after": 24,
-        "before": 24,
-        "desired": 24,
-        "extra": 0,
-        "missing": 0,
-        "status": "exact",
-        "written": 0
-      },
-      "os-ar22-movies": {
-        "after": 31,
-        "before": 31,
-        "desired": 31,
-        "extra": 0,
-        "missing": 0,
-        "status": "exact",
-        "written": 0
-      },
-      "os-ar23-movies": {
-        "after": 43,
-        "before": 43,
-        "desired": 43,
-        "extra": 0,
-        "missing": 0,
-        "status": "exact",
-        "written": 0
-      },
-      "os-ar24-movies": {
-        "after": 59,
-        "before": 59,
-        "desired": 59,
-        "extra": 0,
-        "missing": 0,
-        "status": "exact",
-        "written": 0
-      },
-      "os-ar25-movies": {
-        "after": 47,
-        "before": 47,
-        "desired": 47,
-        "extra": 0,
-        "missing": 0,
-        "status": "exact",
-        "written": 0
-      },
-      "os-ar26-movies": {
-        "after": 46,
-        "before": 46,
-        "desired": 46,
-        "extra": 0,
-        "missing": 0,
-        "status": "exact",
-        "written": 0
-      },
-      "os-arall-movies": {
-        "after": 687,
-        "before": 687,
-        "desired": 687,
-        "extra": 0,
-        "missing": 0,
-        "status": "exact",
-        "written": 0
-      },
-      "os-rn-series": {
-        "after": 125,
-        "before": 125,
-        "desired": 125,
-        "extra": 0,
-        "missing": 0,
-        "status": "exact",
-        "written": 0
-      },
-      "tc-anime-movies": {
-        "after": 395,
-        "before": 395,
-        "desired": 395,
-        "extra": 0,
-        "missing": 0,
-        "status": "exact",
-        "written": 0
-      },
-      "tc-movies-asian": {
-        "after": 411,
-        "before": 411,
-        "desired": 411,
-        "extra": 0,
-        "missing": 0,
-        "status": "exact",
-        "written": 0
-      },
-      "tc-movies-foreign": {
-        "after": 3718,
-        "before": 3718,
-        "desired": 3718,
-        "extra": 0,
-        "missing": 0,
-        "status": "exact",
-        "written": 0
-      },
-      "tc-series-anime": {
-        "after": 941,
-        "before": 941,
-        "desired": 941,
-        "extra": 0,
-        "missing": 0,
-        "status": "exact",
-        "written": 0
-      },
-      "tc-series-asian": {
-        "after": 1941,
-        "before": 1941,
-        "desired": 1941,
-        "extra": 0,
-        "missing": 0,
-        "status": "exact",
-        "written": 0
-      },
-      "tc-series-foreign": {
-        "after": 1989,
-        "before": 1989,
-        "desired": 1989,
-        "extra": 0,
-        "missing": 0,
-        "status": "exact",
-        "written": 0
-      }
-    },
-    "sections_count": 25,
-    "written": 0
+    "run": 4848,
+    "status": "no_block"
   },
-  "updated_at": "2027-01-02T10:03:10Z",
+  "updated_at": "2027-01-02T10:05:34Z",
   "version": 1
 }
